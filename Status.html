@@ -1,0 +1,110 @@
+<style>
+  /* Status.html: Cyrus's health and mana frame (top left), plus the look of Wonder Fragments and mana gems */
+  #hud { --w: clamp(230px, 25vw, 330px); left: 12px; top: 10px; width: var(--w); height: calc(var(--w) * .446); padding: 0; background: none; border: 0; border-radius: 0; filter: drop-shadow(0 2px 5px rgba(0,0,0,.6)); }
+  body.ui-land #hud { --w: clamp(180px, 27vw, 250px); left: 1.6vw; top: 6px; }
+  body.ui-portrait #hud { --w: min(50vw, 205px); }
+  body.ui-portrait #bossBar { width: 38vw !important; letter-spacing: 1px !important; }
+  #hud > * { position: absolute; }
+  #hud .st-frame { inset: 0; background: center / 100% 100% no-repeat; }
+  #hud .st-face { left: 12.94%; top: 27.9%; width: 17.18%; height: 41.1%; background: center / 100% 100% no-repeat; } /* his portrait, kept sharp on its own layer */
+  #hud .st-red, #hud .st-ghost { left: 32.97%; top: 36.62%; width: 61.94%; height: 14.11%; background: center / 100% 100% no-repeat; clip-path: polygon(0 0, var(--a) 0, var(--b) 100%, 0 100%); transition: clip-path .18s; }
+  #hud .st-ghost { filter: brightness(2.2) saturate(.35); opacity: .75; transition: clip-path .5s .35s; }
+  #hud.low .st-red { animation: stLow .7s ease-in-out infinite alternate; }
+  @keyframes stLow { to { filter: brightness(1.7); } }
+  #hud .st-orb { top: 64.2%; width: 9.35%; aspect-ratio: 1; background: center / 100% 100% no-repeat; border-radius: 50%; }
+  #hud .st-orb.full { animation: stPop .35s; }
+  @keyframes stPop { 0% { transform: scale(.6); filter: brightness(2.4); } 60% { transform: scale(1.18); } 100% { transform: none; filter: none; } }
+  #hud.fizzle { animation: stShake .3s; }
+  @keyframes stShake { 25% { transform: translateX(-4px); } 50% { transform: translateX(4px); } 75% { transform: translateX(-2px); } }
+  #hud .st-frag { left: 34.5%; top: 7%; height: 24%; display: flex; align-items: center; gap: .35em; font: bold calc(var(--w) * .058) Georgia, serif; color: #ffe9b0; text-shadow: 0 1px 3px #000, 0 0 5px #000; white-space: nowrap; }
+  #hud .st-gem { position: relative; height: 100%; aspect-ratio: 143/192; background: center / 100% 100% no-repeat; filter: drop-shadow(0 0 4px rgba(255,200,90,.8)); }
+  #hud .st-gem::after { content: ''; position: absolute; inset: 0; background: var(--spark) center / 100% 100% no-repeat; animation: stTwinkle 1.7s ease-in-out infinite alternate; }
+  @keyframes stTwinkle { from { opacity: .15; } to { opacity: 1; } }
+</style>
+<script>
+/* Status.html
+   v0.5.3 Health bar, mana gems (1 gem = 1 sword throw), Cymon's portrait, and shiny Wonder Fragments, all from Cyrus's art.
+          Embers are gone: hearts from Wondercasts (and Hearthstones) are the only way to heal.
+   Load it after World.html and before Game.html. */
+(function () {
+  const G = window.GAME, W = G.World, UI = G.UI, $ = (id) => document.getElementById(id);
+  const ART = G.STATUS_ART = {
+    face: WV.url('images/hud/face.webp'),
+    red: WV.url('images/hud/red.webp'),
+    frame: WV.url('images/hud/frame.webp'),
+    orb: WV.url('images/hud/orb.webp'),
+    shard: WV.url('images/hud/shard.webp'),
+    spark: WV.url('images/hud/spark.webp')
+  };
+  /* ---------- the frame in the corner ---------- */
+  const hud = $('hud'), url = (k) => 'url(' + ART[k] + ')';
+  hud.innerHTML = '<div class="st-frame"></div><div class="st-face"></div><div class="st-ghost"></div><div class="st-red"></div><div class="st-frag"><span class="st-gem"></span><span id="fragCount">0</span></div>';
+  hud.querySelector('.st-frame').style.backgroundImage = url('frame'); hud.querySelector('.st-face').style.backgroundImage = url('face');
+  const red = hud.querySelector('.st-red'), ghost = hud.querySelector('.st-ghost'), gem = hud.querySelector('.st-gem');
+  red.style.backgroundImage = ghost.style.backgroundImage = url('red'); gem.style.backgroundImage = url('shard'); gem.style.setProperty('--spark', url('spark'));
+  const orbs = [880, 1181, 1483, 1784].map((x) => { const o = document.createElement('div'); o.className = 'st-orb'; o.style.left = (x - 40 - 93.6) / 20.02 + '%'; o.style.backgroundImage = url('orb'); hud.appendChild(o); return o; });
+  const hud0 = UI.updateHUD;
+  UI.updateHUD = function () {
+    hud0.apply(UI, arguments); const st = G.state; if (!st) return;
+    const max = G.CONFIG.hearts.max, k = G.hudHealth != null ? G.hudHealth : Math.max(0, Math.min(1, st.hp / max)), a = k >= 1 ? 102 : k <= 0 ? -3 : 3 + k * 95; // the cut end leans, like his mockup
+    [red, ghost].forEach((e) => { e.style.setProperty('--a', a + 1.6 + '%'); e.style.setProperty('--b', a - 1.6 + '%'); });
+    hud.classList.toggle('low', G.hudHealth != null ? k > 0 && k < 0.4 : st.hp > 0 && st.hp <= max * 0.2); // hudHealth: set by the chase and the fall
+  };
+  const was = [];
+  W.drawMana = function () { // full gems are bright; the next one fills up from below while it recharges
+    const st = G.state; if (!st) return;
+    const each = G.CONFIG.mana.max / orbs.length;
+    orbs.forEach((o, i) => {
+      const k = Math.max(0, Math.min(1, st.mana / each - i)), v = k >= 1 ? 1 : Math.floor(k * 25) / 25; if (was[i] === v) return;
+      o.style.clipPath = v >= 1 ? 'none' : 'inset(' + (100 - v * 100) + '% 0 0 0)'; o.style.opacity = v >= 1 ? 1 : 0.45; o.classList.toggle('full', v >= 1); was[i] = v;
+    });
+  };
+  W.flashMana = function () { hud.classList.remove('fizzle'); void hud.offsetWidth; hud.classList.add('fizzle'); };
+
+  /* ---------- in the stages: gold shards that catch the light, and mana gems ---------- */
+  const FRAMES = 16, SW = 60, SH = 81, img = {};
+  ['orb', 'shard', 'spark'].forEach((k) => { img[k] = WV.image(); img[k].src = ART[k]; });
+  const cv = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'); x.imageSmoothingQuality = 'high'; return [c, x]; };
+  // the six stars of his sparkle picture: x, y, reach (in his 1344 x 1808 picture) and when each one flares
+  const STARS = [[565, 527, 400, 0], [897, 253, 230, 0.35], [298, 797, 160, 0.65], [430, 1308, 170, 0.2], [1008, 1248, 150, 0.8], [424, 1627, 90, 0.5]];
+  let sheet = null;
+  function twinkles() { // draws the sparkle frames once: each star flares in turn and a glint slides across the glass
+    if (sheet) return sheet;
+    const [c, x] = cv(SW * FRAMES, SH), q = SW / 1344;
+    const stars = STARS.map(([sx, sy, r]) => { const [d, y] = cv(SW, SH), g = y.createRadialGradient(sx * q, sy * q, 0, sx * q, sy * q, r * q); y.drawImage(img.spark, 0, 0, SW, SH); g.addColorStop(0.65, '#fff'); g.addColorStop(1, 'rgba(255,255,255,0)'); y.globalCompositeOperation = 'destination-in'; y.fillStyle = g; y.fillRect(0, 0, SW, SH); return d; });
+    for (let f = 0; f < FRAMES; f++) {
+      const p = f / FRAMES, [d, y] = cv(SW, SH), m = p * 2.2 * (SW + SH) - 30, g = y.createLinearGradient(m / 2 - 9, m / 2 - 9, m / 2 + 9, m / 2 + 9);
+      g.addColorStop(0, 'rgba(255,240,200,0)'); g.addColorStop(0.5, 'rgba(255,246,220,.6)'); g.addColorStop(1, 'rgba(255,240,200,0)');
+      y.fillStyle = g; y.fillRect(0, 0, SW, SH); y.globalCompositeOperation = 'destination-in'; y.drawImage(img.shard, 0, 0, SW, SH);
+      x.globalCompositeOperation = 'lighter'; x.globalAlpha = 1; x.drawImage(d, f * SW, 0);
+      stars.forEach((s, i) => { x.globalAlpha = 0.12 + 0.88 * Math.pow(Math.max(0, Math.cos((p - STARS[i][3]) * Math.PI * 2)), 1.6); x.drawImage(s, f * SW, 0); });
+    }
+    return (sheet = c);
+  }
+  const ready = (i) => i.complete && i.naturalWidth > 0;
+  const small = (i, w, h) => { const [c, x] = cv(w, h); x.drawImage(i, 0, 0, w, h); return c; };
+  function textures(sc) {
+    const T = sc.textures;
+    if (!T.exists('mana_gem') && ready(img.orb)) T.addCanvas('mana_gem', small(img.orb, 36, 36));
+    if (!T.exists('shard_twinkle') && ready(img.shard) && ready(img.spark)) { T.addCanvas('shard_art', small(img.shard, SW, SH)); T.addSpriteSheet('shard_twinkle', twinkles(), { frameWidth: SW, frameHeight: SH }); }
+  }
+  /** Dresses a pickup (e.spr, e.glow, e.t) in his art. tall = height in game px. */
+  W.shine = {
+    add(e, kind, tall) {
+      const sc = e.scene, s = e.spr; textures(sc);
+      if (kind === 'mana') { if (sc.textures.exists('mana_gem')) { s.setTexture('mana_gem').setScale(tall / 36).setOrigin(0.5, 0.6); e.glow.setTint(0x4aa8ff).setAlpha(0.5).setScale(0.8); } return; }
+      if (!sc.textures.exists('shard_twinkle')) return;
+      e.k = tall / (SH * 0.887); s.setTexture('shard_art').setOrigin(0.5, 0.64).setScale(e.k);
+      e.tw = sc.add.sprite(s.x, s.y, 'shard_twinkle', 0).setOrigin(0.5, 0.64).setScale(e.k * 1.12).setBlendMode(Phaser.BlendModes.ADD).setDepth(s.depth + 0.1);
+      e.glow.setTint(0xffc45a).setAlpha(0.42).setScale(tall / 19);
+    },
+    update(e) { // sways a little so the light moves over it; false = art not ready, use the old spin
+      if (!e.tw) return false;
+      const s = e.spr, a = Math.sin(e.t * 1.7) * 8; s.setAngle(a);
+      e.tw.setPosition(s.x, s.y).setAngle(a).setAlpha(s.alpha).setFrame(Math.floor(e.t * 9) % FRAMES);
+      return true;
+    },
+    remove(e) { if (e.tw) { e.tw.destroy(); e.tw = null; } }
+  };
+})();
+</script>

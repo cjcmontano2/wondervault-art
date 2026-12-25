@@ -1,0 +1,759 @@
+<script>
+/* =====================================================================
+   Entities.html — Cymon (player), enemies, pickups, the thrown Selvaris.
+   Every actor uses an explicit state machine.
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+  const U = G.util;
+  const R = (x, y, w, h) => new Phaser.Geom.Rectangle(x, y, w, h);
+  const hit = (a, b) => Phaser.Geom.Intersects.RectangleToRectangle(a, b);
+  G.rect = R; G.overlap = hit;
+
+  /* =================================================================
+     PLAYER — Cymon. The physics box is an invisible rectangle; the
+     sprite follows it every frame (so sheets with different frame
+     sizes and origins never move the hitbox).
+     States: normal, attack, ready (holding the sword), throw, dash, slam, slamLand, airstab, hurt, dead
+     ================================================================= */
+  class Player {
+    constructor(scene, x, bottom) {
+      const c = G.CONFIG.player;
+      this.scene = scene;
+      this.rect = scene.add.rectangle(x, bottom - c.bodyH / 2, c.bodyW, c.bodyH, 0x00ff00, 0);
+      scene.physics.add.existing(this.rect);
+      this.body = this.rect.body;
+      this.body.setMaxVelocity(2000, c.maxFall);
+      this.spr = scene.add.sprite(x, bottom, 'cymon_move', 0).setScale(G.CONFIG.spriteScale).setDepth(20);
+      this.mountSpr = scene.add.image(x, bottom, 'courser').setOrigin(0.5, 1).setDepth(19).setVisible(false);
+      this.spr.on('animationcomplete', (anim) => { this.animDone = anim.key; });
+
+      this.state = 'normal';
+      this.facing = 1;
+      this.mounted = false;
+      this.coyote = 0; this.buffer = 0; this.dropTimer = 0;
+      this.dashT = 0; this.dashCd = 0; this.airDashUsed = false;
+      this.iframe = 0; this.hurtT = 0; this.landT = 0; this.airTime = 0;
+      this.comboStep = 0; this.comboQueued = false; this.swingId = 0; this.thrown = false; this.throwCd = 0; this.swordOut = false;
+      this.flutterLeft = 0; this.visOffY = 0; this.vxWanted = 0;
+      this.wasGrounded = true; this.lastAirVy = 0; this.prevBottom = bottom;
+      this.lastSafe = { x, y: bottom }; this.safeTimer = 0;
+      this.attackRect = null;
+      this.animKey = null;
+      this.playIdle();
+    }
+
+    /* ---------- small helpers ---------- */
+    hitRect() { const b = this.body; return R(b.x, b.y, b.width, b.height); }
+    play(key, restart, startFrame) {
+      if (this.animKey === key && !restart) return;
+      this.animKey = key; this.animDone = null;
+      if (startFrame) this.spr.play({ key, startFrame });
+      else this.spr.play(key, !restart);
+    }
+    /** v0.2.29: idle uses its own drawn strip for each way he faces (left isn't a mirror of right).
+    /** v0.2.29: idle uses its own drawn strip for each way he faces (left isn't a mirror of right).
+     *  v0.2.32: frames are stepped by hand in syncVisual (with a cross-fade), so turning while idle
+     *  carries on mid-breath instead of restarting. */
+    /** v0.2.33: a puff of dust where he launches into a dash; the tail streams after him and it fades away. */
+    kickDust(dir) {
+      const sc = this.scene, b = this.body;
+      if (!sc.textures.exists('fx_dust') || !sc.anims.exists('fx_dust')) return;
+      const left = dir < 0;
+      const d = sc.add.sprite(b.center.x - dir * 6, b.bottom + 1, 'fx_dust', 0)
+        .setOrigin(left ? 0.96 : 0.04, 0.96).setFlipX(left).setScale(G.CONFIG.spriteScale).setDepth(19);
+      d.play('fx_dust');
+      sc.tweens.add({ targets: d, alpha: { from: 1, to: 0 }, delay: 160, duration: 380, ease: 'Quad.easeIn', onComplete: () => d.destroy() });
+    }
+    playIdle() {
+      const key = this.facing < 0 && this.scene.textures.exists('cymon_idle_l') ? 'cymon_idle_left' : 'cymon_idle_right';
+      if (this.animKey === key) return;
+      const wasIdle = this.animKey === 'cymon_idle_left' || this.animKey === 'cymon_idle_right';
+      if (!wasIdle) this.idleT0 = this.scene.time.now;
+      this.animKey = key; this.animDone = null;
+      this.spr.anims.stop();
+      this.idleSheet = key === 'cymon_idle_left' ? 'cymon_idle_l' : 'cymon_idle_r';
+      this.spr.setTexture(this.idleSheet, 0);
+    }
+    frameIndex() {
+      const cf = this.spr.anims.currentFrame, info = G.ANIM_INFO[this.animKey];
+      return cf && info ? Number(cf.textureFrame) - info.start : 0;
+    }
+    placeAt(x, bottom) {
+      this.body.reset(x, bottom - this.body.height / 2);
+      this.prevBottom = bottom;
+    }
+    setBodySize(w, h) {
+      const b = this.body, cx = b.center.x, bottom = b.bottom, vx = b.velocity.x, vy = b.velocity.y;
+      this.rect.setSize(w, h);
+      b.setSize(w, h, true);
+      b.reset(cx, bottom - h / 2);
+      b.setVelocity(vx, vy);
+    }
+
+    /* ---------- per-frame update ---------- */
+    update(dt) {
+      const I = G.Input, c = G.CONFIG.player, b = this.body, sc = this.scene;
+      if (this.state === 'dead') return;
+      const grounded = b.blocked.down;
+      this.grounded = grounded;
+
+      // timers
+      this.iframe = Math.max(0, this.iframe - dt);
+      this.dashCd -= dt; this.dropTimer -= dt; this.landT -= dt; this.throwCd -= dt;
+      this.visOffY = U.approach(this.visOffY, 0, 220 * dt);
+      if (grounded) {
+        this.coyote = c.coyoteTime; this.airDashUsed = false; this.airTime = 0;
+        this.flutterLeft = G.CONFIG.courser.flutterTime;
+      } else { this.coyote -= dt; this.airTime += dt; }
+      if (I.pressed.jump) this.buffer = c.jumpBuffer; else this.buffer -= dt;
+      if (grounded && !this.wasGrounded) this.onLand(this.lastAirVy);
+      if (!grounded) this.lastAirVy = b.velocity.y;
+      this.wasGrounded = grounded;
+
+      this.standTile = grounded ? sc.tileAtPx(b.center.x, b.bottom + 1) || sc.tileAtPx(b.left + 1, b.bottom + 1) || sc.tileAtPx(b.right - 1, b.bottom + 1) : null;
+      this.onDrift = !!(this.standTile && G.TILE.SLIPPERY.indexOf(this.standTile.index) !== -1);
+
+      const dir = (I.held.right ? 1 : 0) - (I.held.left ? 1 : 0);
+      let gravity = (b.velocity.y < 0 && I.held.jump) ? c.gravityRise : c.gravityFall;
+      // v0.2.66: phone smash button: works standing, in the air, mid-combo or mid-dash
+      if (I.slam && !this.mounted && ['normal', 'ready', 'attack', 'dash'].indexOf(this.state) !== -1) { if (this.swordOut) this.unsummon(); this.startSlam(); }
+      this.attackRect = null;
+
+      switch (this.state) {
+        case 'normal': gravity = this.updateNormal(dt, dir, gravity); break; 
+        case 'attack': this.updateAttack(dt, dir); break;
+        case 'ready': this.updateReady(dt, dir); break;
+        case 'throw': this.updateThrow(dt, dir); break;
+        case 'dash': gravity = 0; this.updateDash(dt); break;
+        case 'slam': gravity = 0; this.updateSlam(dt); break;
+        case 'slamLand':
+          b.setVelocityX(U.approach(b.velocity.x, 0, c.decelGround * dt));
+          if (this.animDone === 'cymon_slam_land') this.state = 'normal';
+          break;
+        case 'airstab': gravity = this.updateAirStab(dt, gravity); break;
+        case 'hurt':
+          gravity = c.gravityFall;
+          this.hurtT -= dt;
+          if ((this.hurtT <= 0 && grounded) || this.hurtT < -0.5) this.state = 'normal';
+          if (grounded) b.setVelocityX(U.approach(b.velocity.x, 0, c.decelGround * dt));
+          break;
+      }
+      b.setGravityY(gravity);
+      this.vxWanted = b.velocity.x;
+
+      // remember safe ground for pit / water respawns
+      if (grounded && this.state === 'normal') {
+        this.safeTimer -= dt;
+        if (this.safeTimer <= 0 && sc.solidPx(b.left, b.bottom + 2) && sc.solidPx(b.right - 1, b.bottom + 2) && !sc.inWater(this.hitRect())) {
+          this.lastSafe = { x: b.center.x, y: b.bottom }; this.safeTimer = 0.25;
+        }
+      }
+      this.prevBottomLast = this.prevBottom;
+      this.prevBottom = b.bottom;
+    }
+
+    updateNormal(dt, dir, gravity) {
+      const I = G.Input, c = G.CONFIG.player, b = this.body, cs = G.CONFIG.courser;
+      if (this.grounded && dir !== 0) this.tryStepUp(dir);
+      this.move(dt, dir, true);
+
+      if (!this.mounted) {
+        // Gauntlet Slam: in the air, hold DOWN and press JUMP
+        // v0.2.2: Gauntlet Slam = Down + Attack in the air · Air Stab = Attack while jumping
+        if (I.pressed.attack) {
+          if (I.held.down) { this.startSlam(); return 0; }   // Gauntlet Slam (smash) = Down + Attack, on the ground or in the air
+          if (!this.grounded) { this.startAirStab(); return 0; }
+          this.startAttack(1); return gravity;
+        }
+        if (I.pressed.throw && this.throwCd <= 0) { this.startThrow(); return gravity; }
+        if (I.pressed.dash && this.dashCd <= 0 && (this.grounded || !this.airDashUsed)) { this.startDash(dir || this.facing); return 0; }
+      }
+      this.tryJump();
+      if (I.pressed.mount) { if (this.mounted) this.dismount(); else this.scene.tryMount(this); }
+
+      // Courser flutter: hold JUMP while falling for a short lift
+      if (this.mounted && !this.grounded && b.velocity.y > 0 && I.held.jump && this.flutterLeft > 0) {
+        this.flutterLeft -= dt;
+        b.setVelocityY(U.approach(b.velocity.y, cs.flutterVy, 1600 * dt));
+        gravity = 0;
+        if (Math.random() < 0.5) this.scene.burst('dust', b.center.x, b.bottom, 1);
+      }
+      this.pickAnim();
+      return gravity;
+    }
+
+    /** Mario-style momentum: accelerate, skid on reversal, keep speed in the air. */
+    move(dt, dir, canTurn) {
+      const c = G.CONFIG.player, b = this.body, d = G.CONFIG.drift, cs = G.CONFIG.courser;
+      const maxS = c.runSpeed * (this.mounted ? cs.speedMul : 1) * (this.onDrift ? d.speedMul : 1);
+      let accel = c.accelGround, decel = c.decelGround;
+      if (this.onDrift) { accel *= d.accelMul; decel *= d.decelMul; }
+      if (!this.grounded) { accel = c.accelGround * c.airControl; decel = c.decelGround * c.airDrag; }
+      let vx = b.velocity.x;
+      this.skidding = false;
+      if (dir !== 0) {
+        const along = vx * dir;
+        if (this.grounded && along < -c.skidMinSpeed) {
+          this.skidding = true;
+          vx += dir * c.skidAccel * (this.onDrift ? d.accelMul : 1) * dt;
+          if (Math.random() < 0.4) this.scene.burst('dust', b.center.x, b.bottom, 1);
+        } else if (along < maxS) vx = dir * Math.min(along + accel * dt, maxS);
+        else vx = dir * Math.max(along - decel * dt, maxS);
+        if (canTurn) this.facing = dir;
+      } else {
+        vx = U.approach(vx, 0, decel * dt);
+      }
+      b.setVelocityX(vx);
+    }
+
+    tryJump() {
+      const I = G.Input, c = G.CONFIG.player, b = this.body;
+      if (this.buffer > 0 && this.coyote > 0) {
+        if (I.held.down && this.standTile && this.standTile.index === G.TILE.ONEWAY) {
+          this.dropTimer = 0.25; this.buffer = 0; this.coyote = 0;
+          b.y += 3;
+          return;
+        }
+        const bonus = c.jumpSpeedBonus * Math.min(1, Math.abs(b.velocity.x) / c.runSpeed);
+        b.setVelocityY(-(c.jumpVelocity + bonus));
+        this.buffer = 0; this.coyote = 0;
+        G.Audio.play('jump');
+        this.scene.burst('dust', b.center.x, b.bottom, 4);
+        if (this.state !== 'normal') this.state = 'normal';
+      }
+    }
+
+    /** Walks up 1-tile steps (drifts and stairs) instead of stopping dead. */
+    tryStepUp(dir) {
+      if (!G.CONFIG.player.stepUp) return;
+      const b = this.body, sc = this.scene, T = G.CONFIG.tile;
+      if (!(dir > 0 ? b.blocked.right : b.blocked.left)) return;
+      const fx = dir > 0 ? b.right + 1 : b.left - 1;
+      const footY = b.bottom - 1;
+      if (!sc.solidPx(fx, footY, true)) return;
+      if (sc.solidPx(fx, footY - T, true)) return;                     // more than one tile high
+      for (let y = b.top - T + 1; y < b.bottom - T; y += 8) {           // room for the body above the step
+        if (sc.solidPx(fx, y, true) || sc.solidPx(b.left + 1, y, true) || sc.solidPx(b.right - 1, y, true)) return;
+      }
+      if (sc.solidPx(fx, b.top - T + 1, true)) return;
+      b.y -= T;
+      b.x += dir * 1;
+      b.setVelocityX(this.vxWanted || dir * 60);
+      this.visOffY += T;
+    }
+
+    onLand(vy) {
+      if (vy > 180) {
+        this.landT = 0.18;
+        G.Audio.play('land');
+        this.scene.burst('dust', this.body.center.x, this.body.bottom, 5);
+      }
+    }
+
+    pickAnim() {
+      const b = this.body, c = G.CONFIG.player, vx = Math.abs(b.velocity.x);
+      this.spr.anims.timeScale = 1;
+      if (this.mounted) {
+        if (this.grounded || this.airTime < 0.06) this.playIdle();
+        else this.play(b.velocity.y < 0 ? 'cymon_jump' : 'cymon_fall');
+        return;
+      }
+      if (this.grounded || this.airTime < 0.06) {
+        if (this.skidding) this.play('cymon_skid');
+        else if (this.landT > 0 && vx < 30 && this.animKey !== 'cymon_run') this.play('cymon_land');
+        else if (vx > 8) { this.play('cymon_run'); this.spr.anims.timeScale = 0.55 + 0.6 * Math.min(1, vx / c.runSpeed); }
+        else if (this.animKey !== 'cymon_land' || this.animDone === 'cymon_land') this.playIdle();
+      } else {
+        this.play(b.velocity.y < 0 ? 'cymon_jump' : 'cymon_fall');
+      }
+    }
+
+    /* ---------- Selvaris combo: Attack = 2 hits. Throw has its own button (see startThrow) ---------- */
+    startAttack(step) {
+      const cfg = G.CONFIG.combat.combo[step - 1];
+      this.state = 'attack'; this.comboStep = step; this.comboQueued = false; this.thrown = false;
+      this.swingId++;
+      if (step === 1 && this.swordOut) {
+        this.play(cfg.anim, true, G.CONFIG.combat.summonFrame);   // already in his hand: skip the summon frames
+      } else {
+        this.play(cfg.anim, true);
+        if (step === 1) {
+          // Summoned, never drawn: quiet silver shimmer + one clear tone
+          G.Audio.play('selvaris');
+          this.scene.burst('silver', this.body.center.x + this.facing * 8, this.body.top + 10, 8);
+        }
+      }
+      this.swordOut = true;
+      G.Audio.play('swing');
+    }
+    updateAttack(dt, dir) {
+      const I = G.Input, c = G.CONFIG.player, b = this.body;
+      const cfg = G.CONFIG.combat.combo[this.comboStep - 1];
+      if (this.grounded) b.setVelocityX(U.approach(b.velocity.x, 0, c.decelGround * 1.4 * dt));
+      else this.move(dt, dir, false);
+      const maxStep = G.CONFIG.combat.combo.length;
+      if (I.pressed.attack) this.comboQueued = true;
+
+      const fi = this.frameIndex();
+      if (cfg.active && fi >= cfg.active[0] && fi <= cfg.active[1]) {
+        const f = this.facing;
+        const x0 = f > 0 ? b.center.x + 2 : b.center.x - 2 - cfg.reach;
+        this.attackRect = R(x0, b.top - cfg.up, cfg.reach, b.height + cfg.up - 2);
+        this.scene.hitEnemies(this.attackRect, this.swingId, 1, f);
+      }
+      if (this.animDone === cfg.anim) {
+        if (this.comboQueued) this.startAttack(this.comboStep < maxStep ? this.comboStep + 1 : 1);   // keep pressing: 1-2-1-2...
+        else if (this.grounded) { this.state = 'ready'; this.play('cymon_ready', true); }             // keep holding Selvaris
+        else this.unsummon();
+      }
+    }
+
+    /* ---------- holding Selvaris between combos ---------- */
+    updateReady(dt, dir) {
+      const I = G.Input, c = G.CONFIG.player, b = this.body;
+      b.setVelocityX(U.approach(b.velocity.x, 0, c.decelGround * 1.4 * dt));
+      if (I.pressed.attack) { if (I.held.down) { this.unsummon(); this.startSlam(); return; } this.startAttack(1); return; }
+      if (I.pressed.throw && this.throwCd <= 0) { this.startThrow(); return; }
+      // moving, jumping, dashing, mounting or falling puts the sword away
+      if (dir !== 0 || I.pressed.jump || I.pressed.dash || I.pressed.mount || !this.grounded) {
+        this.unsummon();
+        this.updateNormal(dt, dir, c.gravityFall);
+      }
+    }
+    unsummon() {
+      if (this.swordOut) this.scene.burst('silver', this.body.center.x + this.facing * 10, this.body.center.y, 6);
+      this.swordOut = false;
+      this.state = 'normal';
+      this.pickAnim();
+    }
+
+    /* ---------- Selvaris throw: summoned, thrown, gone ---------- */
+    startThrow() {
+      const cfg = G.CONFIG.combat.throw;
+      this.state = 'throw'; this.thrown = false; this.throwCd = cfg.cooldown;
+      this.play(cfg.anim, true);
+      if (!this.swordOut) {
+        G.Audio.play('selvaris');
+        this.scene.burst('silver', this.body.center.x + this.facing * 8, this.body.top + 10, 8);
+      }
+      this.swordOut = false;                      // it leaves his hand
+      G.Audio.play('swing');
+    }
+    updateThrow(dt, dir) {
+      const c = G.CONFIG.player, b = this.body, cfg = G.CONFIG.combat.throw;
+      if (this.grounded) b.setVelocityX(U.approach(b.velocity.x, 0, c.decelGround * 1.4 * dt));
+      else this.move(dt, dir, false);
+      if (!this.thrown && this.frameIndex() >= cfg.throwFrame) {
+        this.thrown = true;
+        this.scene.throwSelvaris(b.center.x + this.facing * cfg.spawnX, b.bottom + cfg.spawnY, this.facing);   // starts where the blade was in his hand
+      }
+      if (this.animDone === cfg.anim) { this.state = 'normal'; this.pickAnim(); }
+    }
+
+    /* ---------- dash ---------- */
+    startDash(dir) {
+      const c = G.CONFIG.player;
+      this.swordOut = false;
+      this.state = 'dash'; this.facing = dir; this.dashT = c.dashTime; this.dashCd = c.dashCooldown;
+      if (!this.grounded) this.airDashUsed = true;
+      this.body.setVelocity(dir * c.dashSpeed, 0);
+      this.play('cymon_dash', true);
+      this.kickDust(dir);
+      G.Audio.play('dash');
+    }
+    updateDash(dt) {
+      const c = G.CONFIG.player, b = this.body;
+      this.dashT -= dt;
+      b.setVelocity(this.facing * c.dashSpeed, 0);
+      if (!G.FX && Math.random() < 0.7) this.scene.burst('silver', b.center.x - this.facing * 6, b.center.y + U.clamp(Math.random() * 20 - 10, -10, 10), 1);
+      if (G.Input.pressed.jump && (this.grounded || this.coyote > 0)) { this.state = 'normal'; this.buffer = c.jumpBuffer; this.tryJump(); return; }
+      if (this.dashT <= 0) this.state = 'normal';
+    }
+
+    /* ---------- Gauntlet Slam ---------- */
+    startSlam() {
+      this.state = 'slam'; this.slamT = G.CONFIG.player.slamHover; this.buffer = 0;
+      this.body.setVelocity(0, 0);
+      this.play('cymon_slam_dive', true);
+    }
+    updateSlam(dt) {
+      const c = G.CONFIG.player, b = this.body;
+      b.setVelocityX(0);
+      if (this.slamT > 0) { this.slamT -= dt; b.setVelocityY(0); return; }
+      b.setMaxVelocity(2000, c.slamSpeed);
+      b.setVelocityY(c.slamSpeed);
+      if (this.grounded) {
+        b.setMaxVelocity(2000, c.maxFall);
+        const broke = this.scene.slamImpact(this);
+        if (broke) { this.slamT = 0; b.setMaxVelocity(2000, c.slamSpeed); return; }   // keep diving through the hole
+        this.state = 'slamLand';
+        this.play('cymon_slam_land', true);
+      }
+    }
+
+    /* ---------- downward air stab ---------- */
+    startAirStab() {
+      this.state = 'airstab'; this.stabPhase = 'start'; this.swingId++;
+      this.body.setVelocity(this.body.velocity.x * 0.3, 0);
+      this.play('cymon_airstab_start', true);
+      G.Audio.play('selvaris');
+    }
+    updateAirStab(dt, gravity) {
+      const c = G.CONFIG.player, b = this.body;
+      if (this.stabPhase === 'start') {
+        b.setVelocityY(0);
+        if (this.animDone === 'cymon_airstab_start') { this.stabPhase = 'dive'; this.play('cymon_airstab_dive'); }
+        return 0;
+      }
+      if (this.stabPhase === 'dive') {
+        b.setVelocity(U.approach(b.velocity.x, 0, 400 * dt), c.airStabSpeed);
+        this.attackRect = R(b.center.x - 9, b.bottom - 4, 18, 14);
+        if (this.scene.hitEnemies(this.attackRect, this.swingId, 1, this.facing) > 0) {
+          b.setVelocityY(-c.airStabBounce); this.airDashUsed = false;
+          this.state = 'normal'; this.play('cymon_jump', true);
+          return gravity;
+        }
+        if (this.grounded) { this.stabPhase = 'land'; this.play('cymon_airstab_land', true); G.Audio.play('land'); }
+        return 0;
+      }
+      b.setVelocityX(0);
+      if (this.animDone === 'cymon_airstab_land') this.state = 'normal';
+      return gravity;
+    }
+
+    /* ---------- damage ---------- */
+    stompBounce() {
+      const c = G.CONFIG.player;
+      this.body.setVelocityY(-(G.Input.held.jump ? c.stompBounceHeld : c.stompBounce));
+      this.airDashUsed = false; this.coyote = 0;
+      if (this.state !== 'slam') this.state = 'normal';
+    }
+    hurt(srcX) {
+      const c = G.CONFIG.player, b = this.body, sc = this.scene;
+      if (this.iframe > 0 || this.state === 'dead' || G.adminFlags.god) return;
+      const away = U.sign(b.center.x - srcX) || -this.facing;
+      if (this.mounted) {                       // the Courser bolts instead of you losing a heart
+        this.bolt(away); this.iframe = 1.0;
+        b.setVelocity(away * 80, -200);
+        return;
+      }
+      this.swordOut = false;
+      G.state.hp -= G.CONFIG.hearts.hitCost;
+      sc.onHpChanged();
+      this.iframe = c.iFrames; this.state = 'hurt'; this.hurtT = c.hurtStun;
+      b.setMaxVelocity(2000, c.maxFall);
+      b.setVelocity(away * c.hurtKnockX, -c.hurtKnockY);
+      this.play('cymon_hurt', true);
+      G.Audio.play('hurt');
+      sc.cameras.main.shake(140, 0.006);
+      sc.doHitStop(0.06);
+      if (G.state.hp <= 0) this.die();
+    }
+    die() {
+      this.state = 'dead';
+      this.body.setVelocity(0, -160);
+      this.body.setGravityY(G.CONFIG.player.gravityFall);
+      this.play('cymon_hurt', true);
+      this.scene.onPlayerDied();
+    }
+
+    /* ---------- Silkback Courser ---------- */
+    mount(silent) {
+      const cs = G.CONFIG.courser;
+      this.mounted = true; this.state = 'normal';
+      this.setBodySize(cs.bodyW, cs.bodyH);
+      this.mountSpr.setVisible(true);
+      G.state.courser.mounted = true;
+      if (!silent) { G.Audio.play('mount'); this.scene.burst('gold', this.body.center.x, this.body.bottom - 10, 6); }
+    }
+    dismount() {
+      const c = G.CONFIG.player;
+      this.mounted = false;
+      this.setBodySize(c.bodyW, c.bodyH);
+      this.mountSpr.setVisible(false);
+      this.scene.placeCourser(this.body.center.x + this.facing * -14, this.body.bottom);
+    }
+    bolt(away) {
+      const c = G.CONFIG.player;
+      this.mounted = false;
+      this.setBodySize(c.bodyW, c.bodyH);
+      this.mountSpr.setVisible(false);
+      this.scene.courserBolt(this.body.center.x, this.body.bottom, -away);
+    }
+
+    /* ---------- draw: the sprite follows the box ---------- */
+    syncVisual() {
+      const b = this.body, info = G.ANIM_INFO[this.animKey] || { ox: 0.5, oy: 0.96 };
+      const left = this.facing < 0;
+      const flip = left && this.animKey !== 'cymon_idle_left';   // the left idle is drawn facing left already
+      this.spr.setFlipX(flip).setOrigin(flip ? 1 - info.ox : info.ox, info.oy);
+      const lift = this.mounted ? G.CONFIG.courser.riderLift : 0;
+      this.spr.setPosition(b.center.x, b.bottom + this.visOffY - lift);
+      if (this.mounted) {
+        this.mountSpr.setPosition(b.center.x, b.bottom + this.visOffY).setFlipX(left);
+      }
+      const blink = this.iframe > 0 && Math.floor(this.iframe * 12) % 2 === 0;
+      this.spr.setAlpha(blink ? 0.35 : 1);
+      this.mountSpr.setAlpha(blink ? 0.35 : 1);
+      // idle (v0.2.40): the 60-frame idle sheet (10 x 6) plays straight through; its last frame flows back into the first
+      const idle = this.idleSheet && (this.animKey === 'cymon_idle_left' || this.animKey === 'cymon_idle_right');
+      if (idle) {
+        const n = Math.max(1, this.scene.textures.get(this.idleSheet).frameTotal - 1); // frameTotal also counts Phaser's hidden __BASE frame
+        const c = G.CONFIG.player, step = n > 20 ? Math.max(1, c.idleStep || 1) : 1; // the HD sheets hold only the 20 kept poses; v0.2.65: skip frames for a stepped, retro-game idle
+        const t = (this.scene.time.now - this.idleT0) / 1000 * (c.idleFps || 24);
+      this.spr.setTexture(this.idleSheet, (Math.floor(t) * step) % n).setScale(G.idleK(this.scene)); this.idleSized = true;
+    } else if (this.idleSized) { this.idleSized = false; this.spr.setScale(G.CONFIG.spriteScale); }
+    }
+  }
+  G.Player = Player;
+  /** Scale that shows an idle pose at the usual size, whatever the resolution of the sheet is (a pose is 48 game px high). */
+  G.idleK = (scene) => { const f = scene.textures.get('cymon_idle_r').get(0); return 48 / (f.cutHeight || 96); };
+
+  /* =================================================================
+     ENEMIES — one clear behaviour, one clear answer each.
+     Interface: update(dt, player), rect(), harmful(), stompable,
+                hit(dmg, dir), stomp(), slammed(), alive
+     ================================================================= */
+  class Enemy {
+    constructor(scene, spr) { this.scene = scene; this.spr = spr; this.alive = true; this.lastSwing = -1; this.state = 'idle'; }
+    rect() { const s = this.spr; const w = s.displayWidth, h = s.displayHeight; return R(s.x - w * s.originX, s.y - h * s.originY, w, h); }
+    harmful() { return this.alive; }
+    die(dropChance) {
+      if (!this.alive) return;
+      this.alive = false; this.state = 'dead';
+      const r = this.rect();
+      this.scene.burst('gold', r.centerX, r.centerY, 10);
+      if (Math.random() < (dropChance === undefined ? 0.6 : dropChance)) this.scene.spawnDrop(r.centerX, r.centerY);
+      this.spr.destroy();
+    }
+    hit() { G.Audio.play('hit'); this.die(); }
+    stomp() { G.Audio.play('stomp'); this.die(); }
+    slammed() { this.die(); }
+  }
+
+  /** Shellcrawler — a half-shell on root legs. Walks, turns at walls and ledges.
+      Stomp flips it (harmless for a while). Selvaris pops it.
+      v0.2.25: drawn as the helmeted crawler when its art is loaded. It walks (frames 2–11) and stops to
+      stand (frames 0–1) for a moment each time it turns around. Its art faces right. */
+  class Shellcrawler extends Enemy {
+    constructor(scene, x, bottom) {
+      const art = scene.textures.exists('crawler');
+      const s = art ? scene.physics.add.sprite(x, bottom - 10, 'crawler', 0).setDepth(15).setScale(0.34)
+                    : scene.physics.add.sprite(x, bottom - 6, 'shellcrawler').setDepth(15);
+      if (art) s.body.setSize(34, 38).setOffset(7, 19);   // the round body, feet on the floor
+      else s.body.setSize(14, 11).setOffset(1, 1);
+      s.body.setGravityY(G.CONFIG.worldGravity);
+      super(scene, s);
+      this.stompable = true; this.dir = -1; this.state = 'patrol'; this.flipT = 0;
+      this.art = art; this.animT = Math.random() * 2; this.standT = 0;
+      scene.physics.add.collider(s, scene.layer, null, (o, tile) => scene.oneWayAllows(o.body, tile, 0), scene);
+    }
+    rect() { if (!this.art) return super.rect(); const b = this.spr.body; return R(b.x, b.y, b.width, b.height); }
+    harmful() { return this.alive && this.state === 'patrol'; }
+    update(dt) {
+      if (!this.alive) { if (this.flat) { this.flat.destroy(); this.flat = null; } return; }
+      const s = this.spr, b = s.body, sc = this.scene, cfg = G.CONFIG.enemies.shellcrawler;
+      this.animT += dt;
+      if (this.state === 'patrol') {
+        const was = this.dir;
+        if (b.blocked.left) this.dir = 1;
+        else if (b.blocked.right) this.dir = -1;
+        else if (b.blocked.down) {
+          const ahead = this.dir > 0 ? b.right + 2 : b.left - 2;
+          const floorAhead = sc.solidPx(ahead, b.bottom + 2) || sc.solidPx(ahead, b.bottom + 6) || sc.solidPx(ahead, b.bottom + 10);   // v0.2.62: thin ledges count, small dips are not cliffs
+          if (!floorAhead || sc.waterAtPx(ahead, b.bottom - 2)) this.dir *= -1;
+        }
+        if (this.art && this.dir !== was) this.standT = cfg.standTime || 0.6;   // pause and stand after turning
+        if (this.art && this.standT > 0) {
+          this.standT -= dt;
+          b.setVelocityX(0);
+          s.setFrame(Math.floor(this.animT * 2) % 2);              // standing: frames 0–1
+        } else {
+          b.setVelocityX(this.dir * cfg.speed);
+          if (this.art) s.setFrame(2 + Math.floor(this.animT * 7) % 10);   // walking: frames 2–11
+        }
+        s.setFlipX(this.art ? this.dir < 0 : this.dir > 0);
+      } else if (this.state === 'flipped') {
+        b.setVelocityX(U.approach(b.velocity.x, 0, 300 * dt));
+        this.flipT -= dt;
+        if (this.flipT < 1.2) s.x += Math.sin(this.flipT * 60) * 0.3;     // wobble before righting itself
+        if (this.flat) this.flat.setPosition(s.x, b.bottom + 4);   // sits on the floor, not above it
+        if (this.flipT <= 0) {
+          this.state = 'patrol'; b.setVelocityY(-120);
+          s.setAlpha(1); if (this.flat) this.flat.setVisible(false);
+          if (this.art) s.setFlipY(false); else s.setTexture('shellcrawler');
+        }
+      }
+      if (s.y > sc.rd.pxH + 40) this.die(0);
+    }
+    stomp() {
+      G.Audio.play('stomp');
+      this.state = 'flipped'; this.flipT = G.CONFIG.enemies.shellcrawler.flipTime;
+      if (this.art && this.scene.textures.exists('crawler_flat')) {   // v0.2.61: squashed flat under its helmet (Cyrus's art)
+        const s = this.spr, b = s.body, w = s.displayWidth * 1.25;
+        s.setFrame(0).setAlpha(0);
+        if (!this.flat) this.flat = this.scene.add.image(s.x, b.bottom + 4, 'crawler_flat').setOrigin(0.5, 1).setDepth(15);
+        this.flat.setDisplaySize(w, w * 0.55).setPosition(s.x, b.bottom + 4).setVisible(true);
+      } else if (this.art) this.spr.setFrame(0).setFlipY(true);   // knocked onto its helmet
+      else this.spr.setTexture('shell_flipped');
+      this.scene.burst('gold', this.spr.x, this.spr.y, 5);
+    }
+    slammed() { if (this.state === 'patrol') this.stomp(); else this.die(); }
+  }
+
+  /** Emberfly — a loose ember drifting in a slow sine. Touching it hurts. */
+  class Emberfly extends Enemy {
+    constructor(scene, x, y) {
+      const EB = G.World && G.World.Embers, bug = !!EB && scene.textures.exists('emberbug');
+      const s = bug ? scene.add.sprite(x, y, 'emberbug', 0).setDepth(15) : scene.add.image(x, y, 'emberfly').setDepth(15).setBlendMode(Phaser.BlendModes.ADD);
+      super(scene, s);
+      this.bug = bug;   // v0.2.23: drawn as a small emberbug with flickering embers when the art is loaded
+      if (bug) EB.add(this, scene, s, { scale: 0.32, glow: 0.6, spark: 0.2, freq: 150, fps: 5 });
+      else this.glow = scene.add.image(x, y, 'glow').setTint(G.CONFIG.colors.ember).setAlpha(0.35).setScale(0.7).setBlendMode(Phaser.BlendModes.ADD).setDepth(14);
+      this.stompable = true; this.baseX = x; this.baseY = y; this.t = Math.random() * 6;
+    }
+    rect() { return this.bug ? R(this.spr.x - 5, this.spr.y - 4, 10, 8) : R(this.spr.x - 4, this.spr.y - 4, 8, 8); }
+    update(dt) {
+      if (!this.alive) return;
+      const cfg = G.CONFIG.enemies.emberfly;
+      this.t += dt;
+      this.spr.x = this.baseX + Math.sin(this.t * 0.6) * cfg.drift;
+      this.spr.y = this.baseY + Math.sin(this.t * cfg.freq) * cfg.amp;
+      if (this.bug) G.World.Embers.update(this, dt); else this.glow.setPosition(this.spr.x, this.spr.y);
+    }
+    die(c) {
+      if (!this.alive) return;
+      if (this.bug) G.World.Embers.remove(this, this.scene);
+      else { this.glow.destroy(); this.scene.burst('ember', this.spr.x, this.spr.y, 10); }
+      super.die(c === undefined ? 0.8 : c);
+    }
+  }
+
+  /** Rootgrip — a hanging root. Shivers (telegraph), then swipes down.
+      Selvaris cuts it to a harmless stub. Cannot be stomped. */
+  class Rootgrip extends Enemy {
+    constructor(scene, x, topY) {
+      const s = scene.add.image(x, topY, 'rootgrip').setOrigin(0.5, 0).setDepth(15);
+      super(scene, s);
+      this.stompable = false; this.state = 'idle'; this.t = 0; this.baseX = x;
+    }
+    harmful() { return this.alive && this.state === 'attack'; }
+    rect() { const s = this.spr; return R(s.x - 4, s.y, 8, s.displayHeight); }
+    update(dt, player) {
+      if (!this.alive || this.state === 'cut') return;
+      const cfg = G.CONFIG.enemies.rootgrip, pb = player.body, s = this.spr;
+      this.t -= dt;
+      const near = Math.abs(pb.center.x - s.x) < cfg.range && pb.top > s.y && pb.top - s.y < 80;
+      switch (this.state) {
+        case 'idle':
+          s.x = this.baseX + Math.sin(this.scene.time.now / 500) * 0.5;
+          if (near) { this.state = 'telegraph'; this.t = cfg.telegraph; s.setTint(0xd9dccf); }
+          break;
+        case 'telegraph':
+          s.x = this.baseX + (Math.random() - 0.5) * 2.5;
+          if (this.t <= 0) { this.state = 'attack'; this.t = cfg.attack; s.clearTint(); s.setScale(1, 1.55); G.Audio.play('swing'); }
+          break;
+        case 'attack':
+          s.x = this.baseX;
+          if (this.t <= 0) { this.state = 'cooldown'; this.t = cfg.cooldown; s.setScale(1, 1); }
+          break;
+        case 'cooldown':
+          if (this.t <= 0) this.state = 'idle';
+          break;
+      }
+    }
+    hit() {
+      if (this.state === 'cut') return;
+      G.Audio.play('hit');
+      this.state = 'cut'; this.alive = false;
+      this.spr.setTexture('root_stub').setScale(1, 1).clearTint();
+      this.scene.burst('stone', this.spr.x, this.spr.y + 14, 8);
+      this.scene.spawnDrop(this.spr.x, this.spr.y + 20);
+    }
+    slammed() { /* hangs out of reach */ }
+  }
+  G.Enemies = { s: Shellcrawler, b: Emberfly, r: Rootgrip };
+
+  /* =================================================================
+     THROWN SELVARIS — its own button. Spins out 48 px, then fades quietly.
+     ================================================================= */
+  class SelvarisThrow {
+    constructor(scene) {
+      this.scene = scene;
+      this.spr = scene.add.image(0, 0, 'selvaris_thrown').setScale(G.CONFIG.spriteScale).setDepth(22).setVisible(false);
+      this.active = false;
+    }
+    fire(x, y, dir) {
+      const cfg = G.CONFIG.combat.selvaris;
+      this.active = true; this.fading = 0; this.dir = dir; this.dist = 0; this.x0 = x;
+      this.swingId = ++this.scene.throwIds;
+      this.spr.setPosition(x, y).setVisible(true).setAlpha(1).setAngle(0).setFlipX(dir < 0);
+      this.cfg = cfg;
+    }
+    update(dt) {
+      if (!this.active) return;
+      const s = this.spr, cfg = this.cfg;
+      if (cfg.spin) s.angle += cfg.spin * dt * this.dir;   // spin 0 = straight flight
+      if (this.fading > 0) {
+        this.fading -= dt; s.setAlpha(Math.max(0, this.fading / cfg.fade));
+        if (Math.random() < 0.6) this.scene.burst('silver', s.x, s.y, 1);
+        if (this.fading <= 0) { this.active = false; s.setVisible(false); }
+        return;
+      }
+      const step = cfg.speed * dt;
+      s.x += step * this.dir; this.dist += step;
+      const r = R(s.x - 12, s.y - 6, 24, 12);
+      this.rectNow = r;
+      this.scene.hitEnemies(r, 100000 + this.swingId, 1, this.dir);
+      if (this.dist >= cfg.range || this.scene.solidPx(s.x + this.dir * 10, s.y)) {
+        this.fading = cfg.fade; this.rectNow = null;
+        this.scene.burst('silver', s.x, s.y, 6);
+      }
+    }
+  }
+  G.SelvarisThrow = SelvarisThrow;
+
+  /* =================================================================
+     PICKUPS — embers (currency), Wonder Fragments, drops
+     ================================================================= */
+  class Pickup {
+    constructor(scene, type, x, y, id, pop) {
+      this.scene = scene; this.type = type; this.id = id; this.alive = true;
+      const key = type === 'f' ? 'fragment' : 'ember';
+      this.spr = scene.add.image(x, y, key).setDepth(12);
+      this.glow = scene.add.image(x, y, 'glow').setTint(type === 'f' ? G.CONFIG.colors.gold : G.CONFIG.colors.ember)
+        .setAlpha(type === 'f' ? 0.45 : 0.3).setScale(type === 'f' ? 1 : 0.6).setBlendMode(Phaser.BlendModes.ADD).setDepth(11);
+      this.baseY = y; this.t = Math.random() * 6;
+      if (type === 'f' && G.World.shine) G.World.shine.add(this, 'shard', 27); // v0.5.3: his gold shard with sparkles
+      if (pop) { this.vy = -140; this.vx = (Math.random() - 0.5) * 60; this.popping = true; }
+    }
+    rect() { return R(this.spr.x - 6, this.spr.y - 6, 12, 12); }
+    update(dt) {
+      if (!this.alive) return;
+      if (this.popping) {
+        this.vy += 600 * dt; this.spr.x += this.vx * dt; this.spr.y += this.vy * dt;
+        if (this.vy > 0 && this.scene.solidPx(this.spr.x, this.spr.y + 5)) { this.popping = false; this.baseY = this.spr.y; }
+        if (this.spr.y > this.scene.rd.pxH) this.collect(true);
+      } else {
+        this.t += dt;
+        if (this.type === 'f') this.spr.y = this.baseY + Math.sin(this.t * 3) * 2;
+        else {   // embers hover and flicker like a drifting spark
+          this.spr.y = this.baseY - 3 + Math.sin(this.t * 2.2) * 2.5;
+          this.glow.setAlpha(0.25 + Math.sin(this.t * 7) * 0.08);
+        }
+      if (this.type === 'f' && !(G.World.shine && G.World.shine.update(this))) this.spr.setScale(Math.abs(Math.cos(this.t * 2)) * 0.6 + 0.4, 1);
+      }
+      this.glow.setPosition(this.spr.x, this.spr.y);
+    }
+    collect(silent) {
+      if (!this.alive) return;
+      this.alive = false;
+      if (!silent) this.scene.burst(this.type === 'f' ? 'gold' : 'ember', this.spr.x, this.spr.y, this.type === 'f' ? 14 : 6);
+      if (G.World.shine) G.World.shine.remove(this);
+      this.spr.destroy(); this.glow.destroy();
+    }
+  }
+  G.Pickup = Pickup;
+})();
+</script>

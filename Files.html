@@ -1,0 +1,89 @@
+<script>
+/* Files.html: finds and loads every picture and sound of the game. Loaded first, before everything else.
+   The art is no longer inside the Apps Script project. It lives in the folders images/ and sounds/ on GitHub Pages. */
+window.WV = (function () {
+  /* ---------- the only two lines you ever change ---------- */
+  const HOME = 'https://YOUR-GITHUB-NAME.github.io/wondervault-art/'; // where the folders are; keep the / at the end
+  const VERSION = 1; // add 1 after you replace a picture or sound, so nobody sees the old one
+
+  // In Apps Script the art comes from GitHub. On itch.io the folders sit next to index.html.
+  const inAppsScript = /(^|\.)googleusercontent\.com$/.test(location.hostname) || /(^|\.)script\.google\.com$/.test(location.hostname);
+  const base = window.WV_BASE !== undefined ? window.WV_BASE : inAppsScript ? HOME : '';
+  const url = (path) => base + path + '?v=' + VERSION;
+  /* Which folders belong to which part of the game. Everything not listed here loads before the homepage.
+     When a new chapter gets its own art folder, add a line for it here. */
+  const PARTS = [
+    { name: 'story', test: /^images\/(prologue(?!\/dust)|waking|chase|fall)\// }, // chapters 1 and 2
+    { name: 'vault', test: /^images\/(backdrop|cellars|stair)\// }                 // chapter 4
+  ];
+  const part = {}, failed = new Set(); let check = () => {};
+  const get = (n) => part[n] || (part[n] = { open: n === 'core', all: 0, done: 0, queue: [] });
+  const partOf = (src) => { const p = src.replace(base, ''), hit = PARTS.find((x) => x.test.test(p)); return hit ? hit.name : 'core'; };
+  const realSrc = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+
+  /** Use instead of "new Image()": may be drawn in the game, tries again when the connection drops, and waits until its part of the game is needed. */
+  function image() {
+    const im = new Image(); im.crossOrigin = 'anonymous'; let tries = 0, mine = null;
+    const finish = () => { if (mine && !im.wvDone) { im.wvDone = true; mine.done++; } setTimeout(() => check(), 0); }; // a moment later, so the game's own onload runs first
+    const send = (s) => realSrc.set.call(im, s);
+    Object.defineProperty(im, 'src', { configurable: true, get: () => realSrc.get.call(im), set: (s) => {
+      if (!s || s.indexOf('data:') === 0) return send(s);
+      if (!mine) { mine = get(partOf(s)); mine.all++; im.wvPart = mine; im.wvSrc = s; }
+      if (mine.open) send(s); else mine.queue.push(() => send(s));
+    } });
+    im.addEventListener('load', () => { failed.delete(im); finish(); });
+    im.addEventListener('error', (e) => {
+      if (!mine) return;
+      e.stopImmediatePropagation();
+      if (++tries % 4) return setTimeout(() => send(im.wvSrc + '&try=' + tries), 500 * (tries % 4));
+      failed.add(im); setTimeout(() => check(), 0);
+    });
+    return im;
+  }
+  /** Starts downloading one part of the game in the background. */
+  function open(name) { const p = get(name); if (p.open) return; p.open = true; p.queue.splice(0).forEach((go) => go()); }
+  const has = (name) => { const p = get(name); return p.open && p.done >= p.all; };
+
+  /** Resolves when every picture of that part has arrived. Names the missing ones and offers another try. */
+  function ready(progress, name) {
+    const p = get(name || 'core'); open(name || 'core');
+    return new Promise((ok) => {
+      check = () => {
+        const wait = p.all - p.done; if (progress) progress(p.all ? p.done / p.all : 1);
+        if (!wait) { check = () => {}; return ok(); }
+        if ([...failed].filter((i) => i.wvPart === p).length === wait) complain();
+      };
+      check();
+    });
+  }
+  function complain() {
+    const box = document.getElementById('loadText'); if (!box) return;
+    const names = [...failed].map((i) => i.wvSrc.replace(base, '').split('?')[0]);
+    console.warn('Missing pictures:', names.join(', '));
+    box.textContent = names.length + ' picture' + (names.length > 1 ? 's' : '') + ' could not be loaded: ' + names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : '') + ' ';
+    const b = document.createElement('button'); b.textContent = 'Try again'; b.className = 'menu-btn';
+    b.onclick = () => { box.textContent = 'Loading…'; const again = [...failed]; failed.clear(); again.forEach((i) => realSrc.set.call(i, i.wvSrc + '&again=' + Date.now())); };
+    box.appendChild(b);
+  }
+
+  /** Downloads a sound file. */
+  const bytes = (path) => fetch(url(path)).then((r) => { if (!r.ok) throw new Error(path + ' ' + r.status); return r.arrayBuffer(); });
+  /** Fills <img data-file="..."> tags. */
+  const fill = () => document.querySelectorAll('img[data-file]').forEach((i) => { i.src = url(i.dataset.file); });
+
+  // the painted phone buttons used by Style.html
+  const BUTTONS = {
+    'left': 'images/buttons/left.webp',
+    'up_down': 'images/buttons/up_down.webp',
+    'right': 'images/buttons/right.webp',
+    'smash': 'images/buttons/smash.webp',
+    'throw': 'images/buttons/throw.webp',
+    'jump': 'images/buttons/jump.webp',
+    'attack': 'images/buttons/attack.webp',
+    'sprint': 'images/buttons/sprint.webp',
+    'pause': 'images/buttons/pause.webp'
+  };
+  Object.keys(BUTTONS).forEach((k) => document.documentElement.style.setProperty('--wv-' + k, 'url("' + new URL(url(BUTTONS[k]), location.href).href + '")'));
+  return { url, image, ready, open, has, bytes, fill };
+})();
+</script>

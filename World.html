@@ -1,0 +1,1937 @@
+<script>
+/* =====================================================================
+   World.html — World 1 systems (v0.2.1: gate checkpoints).
+   Loaded after UI.html and before Game.html. Game.html calls into
+   G.World at a few hook points (Boot textures, spawnEntity, create,
+   update, hitEnemies, slamImpact, useDoor).
+
+   What lives here:
+     · Stage maps for World 1: 1-1 The Drifts, 1-2 The Root Cellars,
+       1-3 The Shell Stair, Boss: Gorling's Hoard, and a stub exit room
+     · Wondercasts (breakable blocks) and Wonder Fragments (glass shards)
+     · Mana for the Selvaris throw
+     · Obstacles: moving shell slabs, crumbling shells, root thorns,
+       falling Wondercasts
+     · Flying monsters: Shardwing, Hoardwisp, Glimmermoth
+     · Gorling (Greed) boss fight, then Gorling as the guide companion
+
+   New map legend (adds to the one in Levels.html):
+     W / w  Wondercast block (floating / on the floor) — break it for fragments
+     o      loose Wonder Fragment        m  mana orb
+     k      crumbling shell (falls 0.45 s after you land, comes back later)
+     ^      root thorns (hurt on touch)
+     M      moving slab, left ↔ right    V  moving slab, down ↔ up
+     v      hanging Wondercast that drops when you pass under it
+     q      Shardwing (swoops)   h  Hoardwisp (shoots)   u  Glimmermoth (wavy patrol)
+     B      Gorling start        Y  spots Gorling can leap to
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+  const U = G.util;
+  const C = () => G.CONFIG;
+  const R = (x, y, w, h) => new Phaser.Geom.Rectangle(x, y, w, h);
+  const hit = (a, b) => Phaser.Geom.Intersects.RectangleToRectangle(a, b);
+  const $ = (id) => document.getElementById(id);
+  const rand = (a, b) => a + Math.random() * (b - a);
+  const randInt = (a, b) => Math.floor(rand(a, b + 1));
+
+  // New tile indices (drawn into the shared 'tiles' texture at boot)
+  G.TILE.CAST = 10;
+  G.TILE.CRUMBLE = 11;
+  G.TILE.SOLID.push(G.TILE.CAST, G.TILE.CRUMBLE);
+
+  /* ------------------------------------------------------------------
+     MAPS — one character = one 16 px tile
+     ------------------------------------------------------------------ */
+  const MAPS = {
+    drifts: [
+      '##################################################################################################################################################################################################################',
+      '##################################################################################################################################################################################################################',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#...................................................................................................f............##########################......................................................................#',
+      '#...........................................................................................b......---...........##########################......................................................................#',
+      '#................................................................................................................##########################......................................................................#',
+      '#...................................................................................o.o.o........................##########################......................................................................#',
+      '#........................o.o.o...............................................................e...................##########################.u.............................q.........................W.W..........#',
+      '#.......o................................................................................DDDDDDD.................##########################......................................................................#',
+      '#...........................ee..............o.o.......................................edDDDDDDDD.................##########################......................................................................#',
+      '#........................dDDDDDd........................q.....o.o.....oo.............dddDDDDDDDD......................r.......r........r..............ooo...............................o.o......................#',
+      '#......W.W..........e..dddDDDDDddd..........WWW.....................e...........s.edddddDDDDDDDD............WoWoW.....................................................o.o.o.o.....WoW..b................e......2.#',
+      '#....................dddddDDDDDddddde......b.......................--............dddddddD#######........................................................................b......................###################',
+      '#..................dddddddDDDDDddddddd..oooo....................e.......e......dddddddd#########................................................se.......e.........e.-.....................e...###################',
+      '#................dddddddd#######dddddddd.......................--......--....dddddddd###########................................................ddd.....DDD.......--......................---..###################',
+      '#1.cP.....e.w..dddddddd###########ddddddd......e....s..e...................dddddddd#############........H...e...........w.e.e....w........e...ddddddd.DDDDDDDs.................es..............###################',
+      '##############ddddddd###############ddddd~~~~#####dddddddd####............ddddddd################################################xx##########dddddddddDDDDDDDddd.......ddddddddddddd##############################',
+      '##############ddddd###################ddd~~~~#####dddddddd####~~~~~~~~~~~~ddddd################################################......########dddddddddDDDDDDDddd~~~~~~~ddddddddddddd##############################',
+      '##############ddd#######################d#########dddddddd####~~~~~~~~~~~~ddd##################################################.f..ee########ddd###dddDD###DDddd~~~~~~~ddddddddddddd##############################',
+      '##############d###################################dddddddd################d##################################################################d#######d#######ddd~~~~~~~ddddddddddddd##############################',
+      '##################################################################################################################################################################################################################',
+      '##################################################################################################################################################################################################################',
+      '##################################################################################################################################################################################################################',
+      '##################################################################################################################################################################################################################',
+      '##################################################################################################################################################################################################################',
+      '##################################################################################################################################################################################################################'
+    ],
+    cellars: [
+      '################################################################################################################################################################',
+      '################################################################################################################################################################',
+      '#..............................................................................................................................................................#',
+      '#..............................................................................q...............................................................................#',
+      '#..............................................................................................................................................................#',
+      '#.....................................................................WoWoW....................................................................................#',
+      '#..............................................................................................................................................................#',
+      '#.................................................................o.o........o.o.o....oo.......................................................................#',
+      '#..............................................................................................................................................................#',
+      '#.......................................................................w.........w............................................................................#',
+      '#..............................................................############################....................................................................#',
+      '#........................................................o.o...############################....................................................................#',
+      '#....................................................h.........############################.........................................h..........................#',
+      '#........................................................---...############################..............u.....................................h...............#',
+      '#..............................................................############################....................................................................#',
+      '#......o.o.................o.o.o...............................############################.........W.........W...............o...o............................#',
+      '#................o.o.o............................o.o....---...############################....................................................................#',
+      '#......WWW..................................WoW................############################.......o......o.o.....o............WWoWW.........o.o................#',
+      '#.................................................---..........############################....................................................................#',
+      '#........................M...............................---...############################....kkk.kkk..kkk.kkk..kkk........................---................#',
+      '#..............M............................................V..############################....................................................................#',
+      '#2..P.....w................................^^^^.....^^^^.......############################...............................H..............s.........o.o.o......3#',
+      '#############~~~~~~~~~~~~~~~~~~~~~~~~##########################################################.....................############################################',
+      '#############~~~~~~~~~~~~~~~~~~~~~~~~##########################################################.....................############################################',
+      '###############################################################################################^^^^^^^^^^^^^^^^^^^^^############################################',
+      '################################################################################################################################################################'
+    ],
+    shellstair: [
+      '################################################',
+      '################################################',
+      '#..............................................#',
+      '#..........................WoWoWoW.............#',
+      '#..............................................#',
+      '#..............................................#',
+      '#..............................................#',
+      '#........................o.o..H...............4#',
+      '#.......................############------######',
+      '#..........................v.....v...o.o.......#',
+      '#..............................................#',
+      '#...................................-----......#',
+      '#...................WoW......o.o...............#',
+      '#..............................................#',
+      '#...........................kkkkk..............#',
+      '#..............................................#',
+      '#.........................u....................#',
+      '#...................-----......................#',
+      '#..............................................#',
+      '#..o.o.o.o.....................................#',
+      '#.......................................s...w..#',
+      '########-------#################################',
+      '#...............v.............v................#',
+      '#.WoWoW........................................#',
+      '#..............................................#',
+      '#..............................................#',
+      '#..............................................#',
+      '#..........V...................................#',
+      '###########....................................#',
+      '#..............o.o.............................#',
+      '#.......................................h......#',
+      '#.............-----............................#',
+      '#......................o.o.....................#',
+      '#...................q..........................#',
+      '#.....................kkkkk....................#',
+      '#..............................o.o.............#',
+      '#..............................................#',
+      '#.............................-----............#',
+      '#..............................................#',
+      '#...................................o.o........#',
+      '#..................^^^^^^^^^...................#',
+      '######################################--------##',
+      '#..............................................#',
+      '#..............................................#',
+      '#.....................h.................------.#',
+      '#.............................WoW..............#',
+      '#.....................................o.o.o....#',
+      '#....................................###########',
+      '#..............................................#',
+      '#..............................................#',
+      '#............................-----.............#',
+      '#......................o.......................#',
+      '#..............................................#',
+      '#.....................kkkk.....................#',
+      '#..............o.o.o...........................#',
+      '#..............................................#',
+      '#..............#####...........................#',
+      '#........o.o...................................#',
+      '#..............................................#',
+      '#.......-----..................................#',
+      '#..............................................#',
+      '#3..P...w...o.o...........................w....#',
+      '################################################',
+      '################################################'
+    ],
+    hollow: [
+      '########################################################',
+      '########################################################',
+      '#...........v...............v...............v..........#',
+      '#......................................................#',
+      '#......................................................#',
+      '#......................................................#',
+      '#......................................................#',
+      '#......................................................#',
+      '#......................................................#',
+      '#..........Y................B.............Y...........5#',
+      '#........-----..........--------........-----..#########',
+      '#......................................................#',
+      '#...Y............Y...................Y.................#',
+      '#.######.......------..............------..............#',
+      '#........................W.W.W.W.......................#',
+      '#.......Y.....................................Y........#',
+      '#.....------................................------.....#',
+      '#......................................................#',
+      '#4..P.....Y.........Y...............Y.........Y........#',
+      '########################################################',
+      '########################################################',
+      '########################################################'
+    ],
+    beyond: [
+      '##############################',
+      '##############################',
+      '#............................#',
+      '#............................#',
+      '#............................#',
+      '#............................#',
+      '#............................#',
+      '#............................#',
+      '#............................#',
+      '#............................#',
+      '#5..P........................#',
+      '##############################',
+      '##############################',
+      '##############################'
+    ]
+  };
+
+  /* ------------------------------------------------------------------
+     ROOMS — World 1 running order:
+     stair → drifts (1-1) → cellars (1-2) → shellstair (1-3) → [gate] → hollow (boss) → beyond
+     guide: the door Gorling waits beside once he is your companion
+     locks: doors that need something before they open
+     ------------------------------------------------------------------ */
+  G.ROOMS.stair.guide = '1';
+  Object.assign(G.ROOMS.drifts, {
+    title: 'WORLD 1-1 — THE DRIFTS', map: MAPS.drifts,
+    doors: { '1': 'stair', '2': 'cellars' }, guide: '2'
+  });
+  G.ROOMS.cellars = {
+    title: 'WORLD 1-2 — THE ROOT CELLARS', short: 'Root Cellars',
+    map: MAPS.cellars, doors: { '2': 'drifts', '3': 'shellstair' }, guide: '3',
+    shafts: [[24, 30], [100, 110]], bg: 0x0b0f10
+  };
+  G.ROOMS.shellstair = {
+    title: 'WORLD 1-3 — THE SHELL STAIR', short: 'Shell Stair',
+    map: MAPS.shellstair, doors: { '3': 'cellars', '4': 'hollow' }, guide: '4',
+    locks: { '4': 'gate' },                // the Vault Gate: needs CONFIG.wonder.gateCost fragments
+    shafts: [[26, 32]], bg: 0x0c0f12
+  };
+  G.ROOMS.hollow = {
+    title: 'Gorling - The Unsated Creature of Greed', short: "Gorling's Hoard",
+    map: MAPS.hollow, doors: { '4': 'shellstair', '5': 'beyond' }, guide: '5',
+    locks: { '5': 'gorling' },             // sealed until Gorling yields
+    boss: 'gorling', shafts: [[24, 31]], bg: 0x0d1013
+  };
+  G.ROOMS.beyond = {
+    title: 'THE DEEP DOOR', short: 'Deep Door',
+    map: MAPS.beyond, doors: { '5': 'hollow' }, shafts: [[12, 17]], bg: 0x0b0e11,
+    notes: [{ tx: 16, ty: 7, text: 'Zone 2 opens in the next milestone.\nGorling knows the way.' }]
+  };
+
+  const W = {};
+  G.World = W;
+
+  /* ------------------------------------------------------------------
+     SOUND — small synth voices on the game's own audio context
+     ------------------------------------------------------------------ */
+  function tone(type, f0, f1, dur, vol, delay) {
+    const A = G.Audio, c = A.ctx; if (!c || A.muted) return;
+    const t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(A.master); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function noise(dur, vol, freq, type) {
+    const A = G.Audio, c = A.ctx; if (!c || A.muted) return;
+    const len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = buf; f.type = type || 'lowpass'; f.frequency.value = freq; g.gain.value = vol;
+    s.connect(f); f.connect(g); g.connect(A.master); s.start(c.currentTime);
+  }
+  const SFX = {
+    cast: () => { noise(0.18, 0.12, 4000, 'highpass'); [1900, 2500, 3100].forEach((f, i) => tone('triangle', f, f * 0.8, 0.12, 0.03, i * 0.03)); },
+    shard: () => tone('sine', 2100, 2600, 0.06, 0.03),
+    mana: () => { tone('sine', 520, 880, 0.18, 0.04); tone('sine', 780, 1170, 0.2, 0.02, 0.05); },
+    fizzle: () => { noise(0.15, 0.06, 500, 'bandpass'); tone('square', 200, 110, 0.15, 0.03); },
+    crumble: () => noise(0.22, 0.12, 700),
+    rumble: () => noise(0.35, 0.05, 220),
+    swoop: () => noise(0.25, 0.04, 2200, 'bandpass'),
+    bolt: () => tone('triangle', 900, 500, 0.15, 0.03),
+    gate: () => { tone('sine', 110, 70, 0.8, 0.12); noise(0.6, 0.1, 400); },
+    locked: () => { tone('square', 160, 140, 0.12, 0.04); tone('square', 120, 100, 0.14, 0.04, 0.12); },
+    scream: () => { tone('sawtooth', 950, 260, 0.7, 0.05); tone('square', 1300, 400, 0.6, 0.02, 0.05); noise(0.6, 0.08, 1800, 'bandpass'); },
+    scratch: () => { noise(0.14, 0.12, 3500, 'highpass'); noise(0.1, 0.1, 2500, 'highpass'); },
+    leap: () => noise(0.15, 0.06, 900),
+    bossHit: () => { tone('square', 300, 120, 0.12, 0.06); noise(0.08, 0.1, 1500); },
+    steal: () => { [1700, 1500, 1300, 1100].forEach((f, i) => tone('triangle', f, f, 0.06, 0.03, i * 0.05)); },
+    yield: () => { [392, 330, 262].forEach((f, i) => tone('triangle', f, f, 0.35, 0.05, i * 0.18)); }
+  };
+  W.sfx = (name) => { try { if (SFX[name]) SFX[name](); } catch (e) { /* audio is optional */ } };
+
+  /* ------------------------------------------------------------------
+     STATE — new save fields, filled in for old saves too
+     ------------------------------------------------------------------ */
+  W.ensureState = function (st) {
+    if (!st) return;
+    if (typeof st.shards !== 'number') st.shards = 0;
+    if (typeof st.mana !== 'number' || st.mana > C().mana.max) st.mana = C().mana.max; // older saves counted to 100
+    if (!Array.isArray(st.casts)) st.casts = [];
+    if (!Array.isArray(st.gates)) st.gates = [];
+    if (typeof st.gorlingFreed !== 'boolean') st.gorlingFreed = false;
+  };
+  /** Fragments that count toward the gate: small shards + big Wonder Fragments. */
+  W.totalFragments = (st) => st.shards + st.fragments.length * C().wonder.bigFragmentValue;
+
+  /* ------------------------------------------------------------------
+     TEXTURES — placeholder art drawn with shapes (swap for real art later)
+     ------------------------------------------------------------------ */
+  function tex(scene, key, w, h, draw) {
+    if (scene.textures.exists(key)) scene.textures.remove(key);
+    const t = scene.textures.createCanvas(key, w, h);
+    const ctx = t.getContext();
+    ctx.imageSmoothingEnabled = false;
+    draw(ctx, w, h);
+    t.refresh();
+  }
+  const poly = (ctx, color, pts) => {
+    ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+    ctx.closePath(); ctx.fill();
+  };
+  const circ = (ctx, color, x, y, r) => { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); };
+  const ell = (ctx, color, x, y, rx, ry) => { ctx.fillStyle = color; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill(); };
+  const box = (ctx, color, x, y, w, h) => { ctx.fillStyle = color; ctx.fillRect(x, y, w || 1, h || 1); };
+
+  /** Wondercast: diamond loop · sunburst orb · V-band over leaf bowl (Lookbook "never change"). */
+  function drawCast(ctx, ox, oy) {
+    ctx.save(); ctx.translate(ox, oy);
+    ctx.strokeStyle = '#C9A23F'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(8, 0.5); ctx.lineTo(10, 2.5); ctx.lineTo(8, 4.5); ctx.lineTo(6, 2.5); ctx.closePath(); ctx.stroke();
+    box(ctx, '#8a6a22', 6, 4, 4, 1);
+    circ(ctx, '#6e5c2a', 8, 10, 6);
+    circ(ctx, '#A8893F', 8, 9, 5);
+    ctx.strokeStyle = '#e2c25e';
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2;
+      ctx.beginPath(); ctx.moveTo(8 + Math.cos(a) * 2.6, 8 + Math.sin(a) * 2.6); ctx.lineTo(8 + Math.cos(a) * 4.2, 8 + Math.sin(a) * 4.2); ctx.stroke();
+    }
+    circ(ctx, '#F0C24B', 8, 8, 2.2);
+    box(ctx, '#FFE9A8', 7, 7, 2, 1);
+    ctx.strokeStyle = '#3e3418'; ctx.beginPath(); ctx.moveTo(3, 10.5); ctx.lineTo(8, 13.5); ctx.lineTo(13, 10.5); ctx.stroke();
+    box(ctx, '#7c6830', 5, 13, 1, 2); box(ctx, '#7c6830', 10, 13, 1, 2);
+    box(ctx, '#8a6a22', 7, 15, 2, 1);
+    ctx.restore();
+  }
+  function drawCrumble(ctx, ox, oy) {
+    ctx.save(); ctx.translate(ox, oy);
+    ctx.fillStyle = '#7c6830'; ctx.beginPath(); ctx.ellipse(8, 9, 8, 7, 0, Math.PI, 0); ctx.fill();
+    box(ctx, '#A8893F', 1, 2, 14, 1);
+    box(ctx, '#3e3418', 0, 9, 16, 3);
+    box(ctx, '#0c0c0c', 4, 3, 1, 3); box(ctx, '#0c0c0c', 5, 6, 1, 3); box(ctx, '#0c0c0c', 11, 4, 1, 2); box(ctx, '#0c0c0c', 10, 6, 1, 3);
+    box(ctx, '#E8731F', 7, 10, 1, 1); box(ctx, '#E8731F', 12, 10, 1, 1);
+    ctx.restore();
+  }
+  /** Gorling, built from shapes. Faces right. pose: stand · crouch · scream · sit */
+  function drawGorling(ctx, pose) {
+    const crouch = pose === 'crouch', scream = pose === 'scream', sit = pose === 'sit';
+    const dy = crouch ? 4 : 0;
+    const hx = sit ? 36 : 47, hy = (sit ? 11 : scream ? 13 : 18) + dy;   // head (mask) centre
+    // tail with a black hair tuft
+    ctx.strokeStyle = '#3f7a3a'; ctx.lineWidth = 3; ctx.lineCap = 'round';
+    ctx.beginPath();
+    if (sit) { ctx.moveTo(22, 37); ctx.quadraticCurveTo(6, 38, 5, 28); }
+    else { ctx.moveTo(14, 24 + dy); ctx.quadraticCurveTo(2, 24 + dy, 4, 10 + dy); }
+    ctx.stroke();
+    ell(ctx, '#141414', sit ? 5 : 4, sit ? 26 : 8 + dy, 3, 4);
+    // legs: black fur with pale claws
+    if (sit) {
+      box(ctx, '#141414', 22, 30, 7, 9); box(ctx, '#141414', 33, 24, 4, 15); box(ctx, '#141414', 38, 24, 4, 15);
+      box(ctx, '#e8dca8', 37, 38, 2, 1); box(ctx, '#e8dca8', 42, 38, 2, 1);
+    } else {
+      [[12, 27], [20, 28], [36, 27], [43, 28]].forEach(([x, y]) => {
+        box(ctx, '#141414', x, y + dy, 5, 39 - y - dy);
+        box(ctx, '#e8dca8', x + 4, 38, 2, 1);
+      });
+    }
+    // body: green scales, lighter belly, back spikes
+    if (sit) {
+      ell(ctx, '#4f8f45', 31, 27, 10, 11); ell(ctx, '#8fb85a', 34, 30, 5, 7);
+      [[24, 22], [23, 28], [25, 33]].forEach(([x, y]) => poly(ctx, '#2f5a2a', [[x, y], [x - 4, y + 2], [x, y + 4]]));
+    } else {
+      ell(ctx, '#4f8f45', 28, 25 + dy, 16, crouch ? 6 : 8); ell(ctx, '#8fb85a', 28, 29 + dy, 11, 3);
+      [16, 21, 26, 31].forEach((x) => poly(ctx, '#2f5a2a', [[x - 2, 18 + dy], [x, 12 + dy], [x + 2, 18 + dy]]));
+      [[20, 24], [27, 22], [33, 25], [24, 27]].forEach(([x, y]) => box(ctx, '#3c6e35', x, y + dy, 2, 1));
+    }
+    // shaggy black mane around head and chest
+    circ(ctx, '#141414', hx - 6, hy + 2, 10);
+    for (let i = 0; i < 7; i++) {
+      const a = Math.PI * 0.4 + i * 0.35;
+      poly(ctx, '#141414', [[hx - 6 + Math.cos(a) * 8, hy + 2 + Math.sin(a) * 8], [hx - 6 + Math.cos(a + 0.18) * 14, hy + 2 + Math.sin(a + 0.18) * 14], [hx - 6 + Math.cos(a + 0.35) * 8, hy + 2 + Math.sin(a + 0.35) * 8]]);
+    }
+    // curled ram horns + pointed ear flaps
+    ctx.strokeStyle = '#C9A23F'; ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(hx - 6, hy - 6, 4.5, Math.PI * 1.9, Math.PI * 1.1, true); ctx.stroke();
+    ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(hx - 7, hy - 4, 2, 0, Math.PI * 2); ctx.stroke();
+    poly(ctx, '#A8893F', [[hx - 5, hy], [hx - 10, hy + 6], [hx - 3, hy + 3]]);
+    // ornate gold mask
+    ell(ctx, '#8a6a22', hx, hy, 7.5, 8.5);
+    ell(ctx, '#C9A23F', hx, hy, 7, 8);
+    ell(ctx, '#F0C24B', hx - 1, hy - 2, 4.5, 4.5);
+    ctx.strokeStyle = '#8a6a22'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.arc(hx, hy + 1, 5, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+    // diamond forehead crest
+    poly(ctx, '#C9A23F', [[hx, hy - 11], [hx + 3, hy - 8], [hx, hy - 5], [hx - 3, hy - 8]]);
+    poly(ctx, '#FFE9A8', [[hx, hy - 10], [hx + 1.5, hy - 8], [hx, hy - 6], [hx - 1.5, hy - 8]]);
+    // glowing round yellow eyes
+    circ(ctx, 'rgba(255,225,74,0.45)', hx - 2, hy - 1, 2.6); circ(ctx, 'rgba(255,225,74,0.45)', hx + 3, hy - 1, 2.6);
+    circ(ctx, '#FFE14A', hx - 2, hy - 1, 1.6); circ(ctx, '#FFE14A', hx + 3, hy - 1, 1.6);
+    box(ctx, '#1a1200', hx - 2, hy - 1, 1, 1); box(ctx, '#1a1200', hx + 3, hy - 1, 1, 1);
+    // wide grin, teeth, long pink tongue
+    if (scream) {
+      ell(ctx, '#2a1010', hx + 1, hy + 9, 5, 4);
+      box(ctx, '#f4f0e6', hx - 3, hy + 6, 8, 1);
+      box(ctx, '#ff8fb0', hx + 1, hy + 10, 3, 9); circ(ctx, '#ff8fb0', hx + 2.5, hy + 19, 1.6);
+    } else {
+      ctx.fillStyle = '#2a1010'; ctx.beginPath(); ctx.ellipse(hx + 1, hy + 6, 6, 2.2, 0, 0, Math.PI); ctx.fill();
+      box(ctx, '#f4f0e6', hx - 4, hy + 6, 10, 1);
+      box(ctx, '#ff8fb0', hx + 2, hy + 7, 2, 6); circ(ctx, '#ff8fb0', hx + 3, hy + 13, 1.3);
+    }
+  }
+
+  // the painted Wondercast (v0.2.18): replaces the drawn one wherever a cast is shown
+  const CAST_ART = WV.url('images/creatures/wondercast.png');
+  const CAST_SCALE = 0.42;   // SAFE: the art is 36×46, so 0.42 shows it about 15×19 (a tile is 16×16)
+  const castImg = WV.image(); castImg.src = CAST_ART;
+  W.castScale = () => (W.castArt ? CAST_SCALE : 1);
+  W.useCastArt = function (scene) {
+    const put = () => {
+      if (scene.textures.exists('cast_drop')) scene.textures.remove('cast_drop');
+      scene.textures.addImage('cast_drop', castImg);
+      scene.textures.get('cast_drop').setFilter(Phaser.Textures.FilterMode.LINEAR);
+      W.castArt = true;
+    };
+    if (castImg.complete && castImg.naturalWidth) put(); else castImg.onload = put;
+  };
+
+  // Nazari ghost-eel art (v0.2.23): 12-frame strip, 96×43 per frame, head facing left
+  const EEL_ART = WV.url('images/creatures/eel.webp');
+  const eelImg = WV.image(); eelImg.src = EEL_ART;
+  W.useEelArt = function (scene) {
+    const put = () => { if (!scene.textures.exists('eel')) scene.textures.addSpriteSheet('eel', eelImg, { frameWidth: 96, frameHeight: 43 }); };
+    if (eelImg.complete && eelImg.naturalWidth) put(); else eelImg.addEventListener('load', put);
+    const putSmoke = () => { if (!scene.textures.exists('eel_smoke')) scene.textures.addImage('eel_smoke', smokeImg); };
+    if (smokeImg.complete && smokeImg.naturalWidth) putSmoke(); else smokeImg.addEventListener('load', putSmoke);
+    const putSmoke2 = () => { if (!scene.textures.exists('eel_smoke2')) scene.textures.addImage('eel_smoke2', smoke2Img); };
+    if (smoke2Img.complete && smoke2Img.naturalWidth) putSmoke2(); else smoke2Img.addEventListener('load', putSmoke2);
+  };
+  // a real smoke wisp (white, tinted in game) for the ghost-eel's trail
+  // a curling smoke plume (white, tinted in game) that shapes the ghost-eel's trail
+  const smoke2Img = WV.image(); smoke2Img.src = WV.url('images/creatures/smoke2.webp');
+  const smokeImg = WV.image(); smokeImg.src = WV.url('images/creatures/smoke.webp');
+
+  // Shellcrawler art (v0.2.25): 12-frame strip, 48×60 per frame, facing right.
+  // Frames 0–1 = standing, 2–11 = walking.
+  const CRAWLER_ART = WV.url('images/creatures/shellcrawler.webp');
+  const crawlerImg = WV.image(); crawlerImg.src = CRAWLER_ART;
+  W.useCrawlerArt = function (scene) {
+    const put = () => { if (!scene.textures.exists('crawler')) scene.textures.addSpriteSheet('crawler', crawlerImg, { frameWidth: 48, frameHeight: 60 }); };
+    if (crawlerImg.complete && crawlerImg.naturalWidth) put(); else crawlerImg.addEventListener('load', put);
+  };
+
+  // Emberbug art (v0.2.24): 12-frame strip, 48×40 per frame, facing the camera
+  const EMBERBUG_ART = WV.url('images/creatures/emberbug.webp');
+  const emberbugImg = WV.image(); emberbugImg.src = EMBERBUG_ART;
+  W.useEmberbugArt = function (scene) {
+    const put = () => { if (!scene.textures.exists('emberbug')) scene.textures.addSpriteSheet('emberbug', emberbugImg, { frameWidth: 48, frameHeight: 40 }); };
+    if (emberbugImg.complete && emberbugImg.naturalWidth) put(); else emberbugImg.addEventListener('load', put);
+    // soft round glows drawn in code: a white spark (tinted per particle) and a ready-coloured fireball
+    const glowTex = (key, size, stops) => {
+      if (scene.textures.exists(key)) return;
+      const c = document.createElement('canvas'); c.width = c.height = size;
+      const g2 = c.getContext('2d'), h = size / 2, gr = g2.createRadialGradient(h, h, 0, h, h, h);
+      stops.forEach(([o, col]) => gr.addColorStop(o, col)); g2.fillStyle = gr; g2.fillRect(0, 0, size, size);
+      scene.textures.addCanvas(key, c);
+    };
+    glowTex('ember_spark', 16, [[0, 'rgba(255,255,255,1)'], [0.3, 'rgba(255,250,235,0.9)'], [0.55, 'rgba(255,255,255,0.3)'], [1, 'rgba(255,255,255,0)']]);
+    glowTex('ember_light', 64, [[0, 'rgba(255,150,70,0.5)'], [0.3, 'rgba(255,115,45,0.24)'], [0.65, 'rgba(240,90,30,0.07)'], [1, 'rgba(220,70,25,0)']]);   // a warm pool of ember light, not a pale halo
+    glowTex('ember_ball', 24, [[0, '#fffbe8'], [0.18, '#ffe594'], [0.4, '#ffa236'], [0.68, 'rgba(240,80,28,0.55)'], [1, 'rgba(200,40,20,0)']]);
+  };
+
+  /** Shared ember look (v0.2.23): flickering sparks drifting up off the emberbug, like the ember reference —
+   *  yellow-white hot specks cooling to orange and deep red as they rise and fade. Also used for its fireballs. */
+  const Embers = W.Embers = {
+    TINTS: [0xfff2b8, 0xffc95c, 0xff9230, 0xff6a22, 0xd8401e],
+    flicker: (p, k, t) => (1 - t) * (0.5 + Math.random() * 0.5),
+    sparks(scene, follow, o) {
+      return scene.add.particles(0, 0, 'ember_spark', {
+        follow, x: { min: -o.spread, max: o.spread }, y: { min: -o.spread * 0.6, max: o.spread * 0.6 },
+        lifespan: { min: o.life * 0.45, max: o.life }, speedX: { min: -10, max: 10 }, speedY: { min: -30, max: -6 },
+        accelerationY: -10,
+        scale: { onEmit: (p) => { p.s0 = rand(o.size * 0.4, o.size); return p.s0; }, onUpdate: (p, k, t) => p.s0 * (1 - t * 0.75) },
+        alpha: { onEmit: () => 1, onUpdate: Embers.flicker },
+        tint: Embers.TINTS, blendMode: 'ADD', frequency: o.freq
+      }).setDepth(o.depth || 16);
+    },
+    add(e, scene, s, o) {
+      o = o || {};
+      s.setScale(o.scale || 0.5);
+      e.bugT = Math.random() * 6; e.bugFps = o.fps || 6; e.glowBase = o.glow || 1.1;
+      const lit = scene.textures.exists('ember_light');
+      e.glowKey = lit ? 'ember_light' : 'glow'; e.glowMul = lit ? 0.55 : 1; e.heat = 0;
+      e.glow = scene.add.image(s.x, s.y, e.glowKey).setAlpha(0.6).setScale(e.glowBase * e.glowMul)
+        .setBlendMode(Phaser.BlendModes.ADD).setDepth(14);
+      if (!lit) e.glow.setTint(0xff8a2a).setAlpha(0.2);
+      e.sparkFreq = o.freq || 110;
+      // crackle: a spray of sparks that only runs while it builds up to an attack
+      e.crackle = scene.add.particles(0, 0, 'ember_spark', {
+        follow: s, x: { min: -4, max: 4 }, y: { min: -2, max: 6 },
+        lifespan: { min: 180, max: 520 }, speed: { min: 25, max: 75 }, angle: { min: 0, max: 360 }, gravityY: -40,
+        scale: { onEmit: (p) => { p.s0 = rand(0.14, 0.34); return p.s0; }, onUpdate: (p, k, t) => p.s0 * (1 - t) },
+        alpha: { onEmit: () => 1, onUpdate: Embers.flicker },
+        tint: Embers.TINTS, blendMode: 'ADD', frequency: 60, emitting: false
+      }).setDepth(16);
+      e.sparks = Embers.sparks(scene, s, { spread: 26 * (o.scale || 0.5), life: 1300, size: o.spark || 0.3, freq: o.freq || 110 });
+    },
+    update(e, dt) {
+      e.bugT += dt;
+      e.spr.setFrame(Math.floor(e.bugT * e.bugFps) % 12);
+      const fl = 0.86 + Math.sin(e.bugT * 11) * 0.07 + Math.random() * 0.07;   // the light flickers like a coal
+      e.glow.setPosition(e.spr.x, e.spr.y + 4).setAlpha((e.glowKey === 'glow' ? 0.2 : 0.6) * fl).setScale(e.glowBase * e.glowMul * fl);
+      // lighting: dimmed to the cave's ambient from above, warmly under-lit by its own embers (more while charging)
+      const h = Math.min(1, (fl - 0.86) * 4 * 0.4 + e.heat * 0.6);
+      const mix = (a, b, t) => { const c = (sh) => Math.round(((a >> sh) & 255) + (((b >> sh) & 255) - ((a >> sh) & 255)) * t) << sh; return c(16) | c(8) | c(0); };
+      const top = mix(0x98a399, 0xb8ab98, e.heat * 0.5), bot = mix(0xe2b48c, 0xffd6a6, h);
+      e.spr.setTint(top, top, bot, bot);
+    },
+    remove(e, scene) {
+      e.glow.destroy();
+      if (e.sparks) { e.sparks.stop(); scene.time.delayedCall(1400, () => e.sparks.destroy()); }
+      if (e.crackle) { e.crackle.stop(); scene.time.delayedCall(600, () => e.crackle.destroy()); }
+      Embers.burst(scene, e.spr.x, e.spr.y, 16);
+    },
+    /** k 0..1 = how far it is through charging an attack: sparks pour off faster and a crackle sprays out. */
+    charge(e, k) {
+      e.heat = k;
+      if (!e.crackle) return;
+      if (k <= 0) { if (e.crackle.emitting) e.crackle.stop(); e.sparks.frequency = e.sparkFreq; return; }
+      if (!e.crackle.emitting) e.crackle.start();
+      e.crackle.frequency = Math.max(7, 60 - k * 53);
+      e.sparks.frequency = Math.max(14, e.sparkFreq * (1 - k * 0.8));
+    },
+    burst(scene, x, y, n) {
+      const em = scene.add.particles(x, y, 'ember_spark', {
+        lifespan: { min: 350, max: 950 }, speed: { min: 25, max: 110 }, angle: { min: 0, max: 360 }, gravityY: -25,
+        scale: { start: 0.38, end: 0 }, alpha: { onEmit: () => 1, onUpdate: Embers.flicker },
+        tint: Embers.TINTS, blendMode: 'ADD', emitting: false
+      }).setDepth(17);
+      em.explode(n);
+      scene.time.delayedCall(1100, () => em.destroy());
+    }
+  };
+
+  // Gorling art (v0.2.34): sheets stored at 2x (shown at scale 0.5), feet on row 147 of 150, the art faces LEFT.
+  // gb_jump 0-2 idle crouch, 3-8 leap · gb_scream 0-5 rear up, 6-11 roar · gb_claw 0-4 raise, 5-8 swipe, 9-11 recover
+  // gb_scared = beaten · gb_follow = waiting by the door · gb_wave / gb_clawfx = glow effects (black keyed out)
+  const GORLING_ART = { gb_jump: WV.url('images/creatures/gb_jump.webp'), gb_scream: WV.url('images/creatures/gb_scream.webp'), gb_claw: WV.url('images/creatures/gb_claw.webp'), gb_scared: WV.url('images/creatures/gb_scared.webp'), gb_follow: WV.url('images/creatures/gb_follow.webp'), gb_wave: WV.url('images/creatures/gb_wave.png'), gb_clawfx: WV.url('images/creatures/gb_clawfx.png') };
+  const GORLING_FRAMES = { fx_airpuff: [80, 32], gb_jump: [190, 150], gb_scream: [190, 150], gb_claw: [190, 150], gb_scared: [190, 150], gb_follow: [190, 150], gb_wave: [120, 152], gb_clawfx: [50, 110] };
+  GORLING_ART.fx_airpuff = WV.url('images/creatures/fx_airpuff.webp');   // v0.2.36: Cymon's double-jump air puff (8 frames, puff centred 12 px from the top)
+  const GB_OY = 148 / 150;
+  const gorlingImgs = {};
+  Object.keys(GORLING_ART).forEach((k) => { const im = WV.image(); im.src = GORLING_ART[k]; gorlingImgs[k] = im; });
+  W.useGorlingArt = function (scene) {
+    Object.keys(gorlingImgs).forEach((k) => {
+      const im = gorlingImgs[k], fw = GORLING_FRAMES[k][0], fh = GORLING_FRAMES[k][1];
+      const put = () => { if (!scene.textures.exists(k)) scene.textures.addSpriteSheet(k, im, { frameWidth: fw, frameHeight: fh }); };
+      if (im.complete && im.naturalWidth) put(); else im.addEventListener('load', put);
+    });
+  };
+
+  W.makeTextures = function (scene) {
+    // 1) widen the shared tileset: index 10 = Wondercast, 11 = crumbling shell
+    const old = scene.textures.get('tiles').getSourceImage();
+    const copy = document.createElement('canvas'); copy.width = old.width; copy.height = old.height;
+    copy.getContext('2d').drawImage(old, 0, 0);
+    tex(scene, 'tiles', 16 * 12, 16, (ctx) => { ctx.drawImage(copy, 0, 0); drawCast(ctx, 160, 0); drawCrumble(ctx, 176, 0); });
+    scene.textures.get('tiles').setFilter(Phaser.Textures.FilterMode.NEAREST);
+
+    tex(scene, 'cast_drop', 16, 16, (ctx) => drawCast(ctx, 0, 0));
+    W.useCastArt(scene);
+    W.useEelArt(scene);
+    W.useEmberbugArt(scene);
+    W.useCrawlerArt(scene);
+    W.useGorlingArt(scene);
+    tex(scene, 'shard', 7, 9, (ctx) => {
+      poly(ctx, 'rgba(196,232,240,0.95)', [[3, 0], [7, 4], [4, 9], [0, 5]]);
+      poly(ctx, 'rgba(255,255,255,0.95)', [[3, 0], [4, 4], [1, 5], [0, 5]]);
+      box(ctx, '#F0C24B', 5, 4, 1, 1);
+    });
+    tex(scene, 'mana_orb', 9, 9, (ctx) => { circ(ctx, '#5f86a8', 4.5, 4.5, 4.5); circ(ctx, '#8fb7d6', 4.5, 4.5, 3.2); circ(ctx, '#f4f8ff', 3.5, 3.5, 1.3); });
+    tex(scene, 'thorns', 16, 8, (ctx) => {
+      box(ctx, '#7d8179', 0, 6, 16, 2);
+      [1, 5, 9, 13].forEach((x, i) => poly(ctx, i % 2 ? '#C3CBB8' : '#9FA39B', [[x, 7], [x + 1.5, i % 2 ? 0 : 2], [x + 3, 7]]));
+    });
+    tex(scene, 'platform', 48, 10, (ctx) => {
+      box(ctx, '#4c4a43', 0, 2, 48, 8); box(ctx, '#6d6a60', 0, 0, 48, 3); box(ctx, '#A8893F', 0, 0, 48, 1);
+      [6, 18, 30, 42].forEach((x) => box(ctx, '#3a3833', x, 4, 1, 5));
+      box(ctx, '#9FA39B', 10, 9, 1, 1); box(ctx, '#9FA39B', 33, 9, 2, 1);
+    });
+    tex(scene, 'gate_bars', 18, 34, (ctx) => {
+      [4, 8, 12].forEach((x) => box(ctx, '#A8893F', x, 6, 2, 28));
+      box(ctx, '#8a6a22', 2, 17, 14, 2);
+      poly(ctx, '#F0C24B', [[9, 13], [13, 18], [9, 23], [5, 18]]);
+      box(ctx, '#3e3418', 8, 17, 2, 3);
+    });
+    const wing = (up) => (ctx) => {
+      poly(ctx, 'rgba(190,226,236,0.9)', up ? [[7, 4], [1, 0], [3, 6]] : [[7, 5], [0, 8], [4, 4]]);
+      poly(ctx, 'rgba(190,226,236,0.9)', up ? [[9, 4], [15, 0], [13, 6]] : [[9, 5], [16, 8], [12, 4]]);
+      box(ctx, '#C9A23F', 7, 2, 2, 7); box(ctx, '#E8731F', 7, 3, 1, 1); box(ctx, '#E8731F', 8, 3, 1, 1);
+    };
+    tex(scene, 'shardwing_a', 16, 10, wing(true));
+    tex(scene, 'shardwing_b', 16, 10, wing(false));
+    const moth = (up) => (ctx) => {
+      ell(ctx, '#C3CBB8', 4, up ? 3 : 6, 4, up ? 3 : 2); ell(ctx, '#C3CBB8', 10, up ? 3 : 6, 4, up ? 3 : 2);
+      ell(ctx, '#9FA39B', 4, up ? 3 : 6, 2, 1); ell(ctx, '#9FA39B', 10, up ? 3 : 6, 2, 1);
+      box(ctx, '#5E7A52', 6, 3, 2, 6); box(ctx, '#FFE9A8', 6, 3, 1, 1);
+    };
+    tex(scene, 'moth_a', 14, 10, moth(true));
+    tex(scene, 'moth_b', 14, 10, moth(false));
+    tex(scene, 'wisp', 12, 14, (ctx) => {
+      poly(ctx, 'rgba(255,233,168,0.55)', [[2, 7], [6, 14], [10, 7]]);
+      circ(ctx, '#FFE9A8', 6, 6, 5); circ(ctx, '#F0C24B', 6, 6, 3.5);
+      box(ctx, '#3e3418', 4, 5, 1, 2); box(ctx, '#3e3418', 7, 5, 1, 2);
+    });
+    const post = (lit) => (ctx) => {
+      box(ctx, '#4c4a43', 2, 6, 4, 12); box(ctx, '#6d6a60', 2, 6, 1, 12); box(ctx, '#A8893F', 1, 5, 6, 2);
+      if (lit) { poly(ctx, '#E8731F', [[4, 0], [6, 4], [4, 5], [2, 4]]); box(ctx, '#FFE9A8', 3, 3, 2, 2); }
+      else box(ctx, '#3e3418', 3, 3, 2, 2);
+    };
+    tex(scene, 'checkpoint', 8, 18, post(false));
+    tex(scene, 'checkpoint_lit', 8, 18, post(true));
+    tex(scene, 'scream_wave', 16, 24, (ctx) => {
+      ctx.lineWidth = 2;
+      [[4, 'rgba(255,233,168,0.95)'], [8, 'rgba(255,233,168,0.7)'], [12, 'rgba(232,115,31,0.6)']].forEach(([r, col]) => {
+        ctx.strokeStyle = col; ctx.beginPath(); ctx.ellipse(r - 2, 12, r * 0.7, 11 - r * 0.3, 0, -Math.PI / 2, Math.PI / 2); ctx.stroke();
+      });
+    });
+    tex(scene, 'heart_pickup', 9, 8, (ctx) => {
+      poly(ctx, '#A8893F', [[4.5, 8], [0, 3.5], [0, 1.5], [1.5, 0], [3, 0], [4.5, 1.5], [6, 0], [7.5, 0], [9, 1.5], [9, 3.5]]);
+      poly(ctx, '#e0505a', [[4.5, 7], [1, 3.4], [1, 1.8], [2, 1], [3, 1], [4.5, 2.6], [6, 1], [7, 1], [8, 1.8], [8, 3.4]]);
+      box(ctx, '#ffb3b8', 2, 2, 1, 1);
+    });
+    tex(scene, 'wisp_bolt', 6, 6, (ctx) => { circ(ctx, '#E8731F', 3, 3, 3); circ(ctx, '#FFC07A', 3, 3, 1.5); });
+    ['stand', 'crouch', 'scream', 'sit'].forEach((p) => tex(scene, p === 'stand' ? 'gorling' : 'gorling_' + p, 60, 40, (ctx) => drawGorling(ctx, p)));
+  };
+
+  /* ------------------------------------------------------------------
+     HUD — fragment counter, mana bar, boss health bar
+     ------------------------------------------------------------------ */
+  function ensureHudBits() {
+    // the health and mana frame is in Status.html
+    if (!$('bossBar')) {
+      const b = document.createElement('div');
+      b.id = 'bossBar';
+      b.style.cssText = 'position:absolute;top:12px;right:12px;z-index:11;width:min(300px,42vw);' +   // v0.2.37: top-right
+        'font:12px Georgia,serif;letter-spacing:3px;color:#F0C24B;text-align:right;pointer-events:none;text-shadow:0 0 8px #000;display:none';
+      b.innerHTML = '<div id="bossName">GORLING<div style="font-size:10px;letter-spacing:2px;color:#C9A23F;font-style:italic;margin-top:1px">The Unsated Creature of Greed</div></div><div style="height:8px;margin-top:3px;background:#151b1f;border:1px solid #A8893F;border-radius:2px;overflow:hidden">' +
+        '<i id="bossFill" style="display:block;height:100%;width:100%;background:linear-gradient(90deg,#5E7A52,#9bcf6a);transition:width .2s"></i></div>';
+      $('app').appendChild(b);
+    }
+  }
+  let lastManaPct = -1;
+  W.drawMana = function (force) {
+    const st = G.state, bar = $('manaBar'); if (!st || !bar) return;
+    const pct = Math.round(100 * st.mana / C().mana.max);
+    if (pct === lastManaPct && !force) return;
+    lastManaPct = pct;
+    bar.firstChild.style.width = pct + '%';
+  };
+  W.flashMana = function () {
+    const bar = $('manaBar'); if (!bar) return;
+    bar.firstChild.style.background = '#E8731F';
+    setTimeout(() => { bar.firstChild.style.background = 'linear-gradient(90deg,#5f86a8,#C6D4DC)'; }, 180);
+  };
+  W.bossBar = function (show, pct) {
+    ensureHudBits();
+    $('bossBar').style.display = show ? 'block' : 'none';
+    if (pct !== undefined) $('bossFill').style.width = Math.max(0, pct * 100) + '%';
+  };
+  // Wrap the HUD so it shows fragments as "have / gate cost" and adds the mana bar.
+  const origShowHUD = G.UI.showHUD, origUpdateHUD = G.UI.updateHUD;
+  G.UI.showHUD = function () { ensureHudBits(); origShowHUD.apply(G.UI, arguments); };
+  G.UI.updateHUD = function () {
+    origUpdateHUD.apply(G.UI, arguments);
+    const st = G.state; if (!st) return;
+    W.ensureState(st); ensureHudBits();
+    const total = W.totalFragments(st), gateOpen = st.gates.length > 0;
+    $('fragCount').textContent = gateOpen ? total : total + ' / ' + C().wonder.gateCost;
+    W.drawMana(true);
+  };
+  const origShowTitle = G.UI.showTitle;
+  G.UI.showTitle = function () { if ($('bossBar')) $('bossBar').style.display = 'none'; origShowTitle.apply(G.UI, arguments); };
+  // Admin panel extras
+  const origAdmin = G.UI.buildAdminPanel;
+  G.UI.buildAdminPanel = function () {
+    origAdmin.apply(G.UI, arguments);
+    const p = $('adminPanel');
+    p.insertAdjacentHTML('beforeend', '<h4>WORLD 1</h4><button id="admShards">+50 fragments</button><button id="admMana">Full mana</button>' +
+      '<button id="admFree">Free Gorling</button><button id="admBoss">Reset Gorling</button>');
+    $('admShards').onclick = () => { W.ensureState(G.state); G.state.shards += 50; G.UI.updateHUD(); };
+    $('admMana').onclick = () => { G.state.mana = C().mana.max; W.drawMana(true); };
+    $('admFree').onclick = () => { G.state.gorlingFreed = true; G.UI.toast('Gorling freed (re-enter a room to see him)', 1600); };
+    $('admBoss').onclick = () => { G.state.gorlingFreed = false; G.UI.toast('Gorling reset — the fight is back on', 1600); };
+  };
+
+  /* ------------------------------------------------------------------
+     MANA — the Selvaris throw costs mana; it refills slowly
+     ------------------------------------------------------------------ */
+  let fizzleToastT = 0;
+  W.spendMana = function () {
+    const st = G.state, cfg = C().mana;
+    W.ensureState(st);
+    if (G.session.admin && G.adminFlags.infinite) return true;
+    if (st.mana < cfg.throwCost) return false;
+    st.mana -= cfg.throwCost;
+    W.regenWait = cfg.regenDelay;
+    W.drawMana();
+    return true;
+  };
+  W.regenWait = 0;
+  const origStartThrow = G.Player.prototype.startThrow;
+  G.Player.prototype.startThrow = function () {
+    if (!W.spendMana()) {
+      this.throwCd = 0.25;
+      W.sfx('fizzle'); W.flashMana();
+      this.scene.burst('silver', this.body.center.x + this.facing * 8, this.body.top + 10, 4);
+      const now = Date.now();
+      if (now - fizzleToastT > 1500) { fizzleToastT = now; G.UI.toast('Not enough mana — it refills slowly', 1100); }
+      return;
+    }
+    origStartThrow.apply(this, arguments);
+  };
+
+  /* ------------------------------------------------------------------
+     DOUBLE JUMP — press Jump again in the air (not while riding the Courser)
+     ------------------------------------------------------------------ */
+  const origTryJump = G.Player.prototype.tryJump;
+  G.Player.prototype.tryJump = function () {
+    const dj = C().doubleJump, I = G.Input, b = this.body;
+    if (this.grounded) this.airJumps = dj.count;
+    if (this.airJumps === undefined) this.airJumps = dj.count;
+    const vyBefore = b.velocity.y;
+    origTryJump.apply(this, arguments);
+    if (b.velocity.y !== vyBefore) return;                            // a normal (ground / coyote) jump just happened
+    if (this.mounted || this.grounded || this.coyote > 0 || !I.pressed.jump || this.airJumps <= 0) return;
+    if (this.scene.solidPx(b.center.x, b.bottom + 10)) return;        // about to land: let the jump buffer do a ground jump
+    this.airJumps--;
+    this.buffer = 0;
+    b.setVelocityY(-dj.velocity);
+    if (this.state !== 'normal') this.state = 'normal';
+    G.Audio.play('jump');
+    this.scene.burst('silver', b.center.x, b.bottom, 3);
+    // v0.2.36: a puff of air under his feet — it billows, spreads, sinks a little and fades away like air
+    const sc = this.scene;
+    if (G.FX) G.FX.airJump(this);   // v0.5.0: ring of air, dust and wind (Effects.html)
+    else if (sc.textures.exists('fx_airpuff')) {
+      if (!sc.anims.exists('fx_airpuff')) sc.anims.create({ key: 'fx_airpuff', frames: sc.anims.generateFrameNumbers('fx_airpuff', { start: 0, end: 7 }), frameRate: 16, repeat: 0 });
+      const puff = sc.add.sprite(b.center.x, b.bottom + 3, 'fx_airpuff', 0).setOrigin(0.5, 12 / 32).setScale(0.5).setDepth(19).setAlpha(0.95);
+      puff.play('fx_airpuff');
+      sc.tweens.add({ targets: puff, alpha: 0, scaleX: 0.62, y: puff.y + 5, duration: 540, ease: 'Quad.easeIn', onComplete: () => puff.destroy() });
+    }
+  };
+
+  /* ------------------------------------------------------------------
+     PER-ROOM WORLD STATE (reset every time the Play scene restarts)
+     ------------------------------------------------------------------ */
+  function wv(scene) {
+    if (!scene.wv || scene.wv.rd !== scene.rd) {
+      scene.wv = {
+        rd: scene.rd, tileEnts: [], loot: [], thorns: [], droppers: [], movers: [], moverMarks: [],
+        bolts: [], crumble: {}, glows: {}, waypoints: [], bossMark: null, boss: null, guide: null,
+        gateBars: {}, bumpLock: false, lockToastT: 0, floatCasts: {}
+      };
+    }
+    return scene.wv;
+  }
+
+  /** Called by PlayScene.spawnEntity for every map character. Return true if World handled it. */
+  W.spawn = function (scene, e) {
+    const st = G.state, w = wv(scene);
+    W.ensureState(st);
+    switch (e.ch) {
+      case 'W': case 'w': case 'k': w.tileEnts.push(e); return true;
+      case 'o': if (st.collected.indexOf(e.id) === -1) w.loot.push(new Loot(scene, 'shard', e.x, e.y - 7, e.id, false)); return true;
+      case 'm': if (st.collected.indexOf(e.id) === -1) w.loot.push(new Loot(scene, 'mana', e.x, e.y - 7, e.id, false)); return true;
+      case 'j': if (st.collected.indexOf(e.id) === -1) w.loot.push(new Loot(scene, 'heart', e.x, e.y - 7, e.id, false)); return true;   // v0.2.60: heart pickup placed in a map
+      case '^': {
+        const spr = scene.add.image(e.x, e.y, 'thorns').setOrigin(0.5, 1).setDepth(9);
+        w.thorns.push({ spr, rect: R(e.x - 7, e.y - 6, 14, 6), x: e.x });
+        return true;
+      }
+      case 'M': case 'V': w.moverMarks.push(e); return true;
+      case 'v':
+        if (scene.rd.room.boss) {   // boss den: floating Wondercasts, gone once the fight is won
+          if (!st.gorlingFreed) w.droppers.push(new Dropper(scene, e.x, e.ty * 16 + 8 + 40, false, true));
+        } else w.droppers.push(new Dropper(scene, e.x, e.ty * 16 + 8, false));
+        return true;
+      case 'q': scene.enemies.push(new Shardwing(scene, e.x, e.y - 8)); return true;
+      case 'h': scene.enemies.push(new Hoardwisp(scene, e.x, e.y - 8)); return true;
+      case 'u': scene.enemies.push(new Glimmermoth(scene, e.x, e.y - 8)); return true;
+      case 'Y': w.waypoints.push({ x: e.x, y: e.y }); return true;
+      case 'B': w.bossMark = { x: e.x, y: e.y }; return true;
+    }
+    return false;
+  };
+
+  /** Called at the end of PlayScene.create (player, doors and map all exist). */
+  W.onCreate = function (scene) {
+    const st = G.state, w = wv(scene), room = scene.rd.room, key = scene.rd.key, cfg = C();
+    W.ensureState(st);
+    W.fixSpawn(scene);
+    ensureHudBits();
+    W.bossBar(false);
+    W.regenWait = 0;
+    scene.fx.glass = scene.add.particles(0, 0, 'px', {
+      lifespan: { min: 300, max: 700 }, speed: { min: 50, max: 170 }, angle: { min: 200, max: 340 },
+      scale: { start: 1, end: 0 }, gravityY: 520, tint: [0xd8f2f7, 0xffffff, cfg.colors.gold], emitting: false
+    }).setDepth(30);
+
+    // Wondercasts and crumbling shells become real tiles (broken casts stay broken)
+    w.tileEnts.forEach((e) => {
+      if (e.ch === 'k') { scene.layer.putTileAt(G.TILE.CRUMBLE, e.tx, e.ty); return; }
+      const id = key + ':' + e.tx + ',' + e.ty;
+      if (st.casts.indexOf(id) !== -1) return;
+      const tile = scene.layer.putTileAt(G.TILE.CAST, e.tx, e.ty);
+      if (tile && (e.ch === 'W' || W.castArt)) {   // drawn as a sprite (floating ones bob); the tile (collision) stays put
+        tile.setVisible(false);
+        const ground = e.ch !== 'W';
+        const spr = scene.add.image(e.x, ground ? e.ty * 16 + 16 : e.ty * 16 + 8, 'cast_drop').setDepth(7).setScale(W.castScale());
+        if (ground) spr.setOrigin(0.5, 1);
+        w.floatCasts[e.tx + ',' + e.ty] = { spr, base: spr.y, ph: (e.tx * 0.7 + e.ty * 1.3) % 6.28, still: ground };
+      }
+      w.glows[e.tx + ',' + e.ty] = scene.add.image(e.x, e.ty * 16 + 8, 'glow').setTint(cfg.colors.gold)
+        .setAlpha(0.16).setScale(0.9).setBlendMode(Phaser.BlendModes.ADD).setDepth(4);
+    });
+
+    // Moving shell slabs: the player can stand on them (one-way from above)
+    const hz = cfg.hazards, pr = scene.player.rect;
+    w.moverMarks.forEach((e) => {
+      const img = scene.physics.add.image(e.tx * 16 + 24, e.ty * 16 + 13, 'platform').setDepth(6);
+      img.body.setImmovable(true); img.body.setAllowGravity(false);
+      const vert = e.ch === 'V';
+      w.movers.push({ img, ax: img.x, ay: img.y, dx: vert ? 0 : hz.moverRangeH, dy: vert ? -hz.moverRangeV : 0, t: 0 });
+      scene.physics.add.collider(pr, img, (a) => { if (a.body.touching.down) a.body.blocked.down = true; },
+        (a, plat) => { const pb = a.body, bb = plat.body; return pb.velocity.y >= bb.velocity.y - 1 && pb.prev.y + pb.height <= bb.y + 8; });
+    });
+
+    // Locked doors: the Vault Gate (fragments) and the boss exit (Gorling)
+    Object.keys(room.locks || {}).forEach((id) => {
+      const door = scene.doorById(id); if (!door || W.doorOpen(scene, id)) return;
+      const bars = scene.add.image(door.x, door.y, 'gate_bars').setOrigin(0.5, 1).setDepth(4.5);
+      const label = room.locks[id] === 'gate' ? '◆ ' + cfg.wonder.gateCost : 'SEALED';
+      const txt = scene.add.text(door.x, door.y - 40, label, { fontFamily: 'Georgia, serif', fontSize: '10px', color: '#F0C24B' })
+        .setOrigin(0.5).setResolution(3).setDepth(8);
+      w.gateBars[id] = [bars, txt];
+    });
+
+    // Gorling's hoard: a mound of Wondercasts in the middle of his den (decoration only, no collision)
+    // v0.2.39: switched off — the boss-den painting already shows his hoard
+    if (false && room.boss === 'gorling') {
+      const cx = scene.rd.pxW / 2, floorY = (scene.rd.h - 3) * 16;
+      for (let row = 0; row < 6; row++) {
+        const n = 9 - row * 1.5;
+        for (let i = 0; i < n; i++) {
+          const x = cx + (i - (n - 1) / 2) * 11 + (row % 2) * 4, y = floorY - 6 - row * 9;
+          scene.add.image(x, y, 'cast_drop').setScale(W.castScale()).setDepth(2).setTint(row > 3 ? 0xc9a23f : 0x8a7a50).setAngle((i * 37 + row * 11) % 40 - 20);
+        }
+      }
+      scene.add.image(cx, floorY - 30, 'glow').setTint(cfg.colors.gold).setAlpha(0.18).setScale(4).setBlendMode(Phaser.BlendModes.ADD).setDepth(1);
+    }
+
+    // Boss fight or companion
+    if (room.boss === 'gorling' && !st.gorlingFreed && w.bossMark) {
+      w.boss = new Gorling(scene, w.bossMark.x, w.bossMark.y, w.waypoints);
+      scene.enemies.push(w.boss);
+    } else if (st.gorlingFreed && room.guide && scene.doorById(room.guide)) {
+      w.guide = new GorlingGuide(scene, scene.doorById(room.guide));
+    }
+    // Checkpoints: a lantern post by every door. Walking in through a door lights it,
+    // makes it your respawn point and autosaves (hearts are not refilled — that's the Hearthstone's job).
+    w.posts = {};
+    scene.doors.forEach((door) => {
+      const side = door.tx < scene.rd.w / 2 ? 1 : -1;
+      const spr = scene.add.image(door.x + side * 12, door.y, 'checkpoint').setOrigin(0.5, 1).setDepth(5);
+      const glow = scene.add.image(spr.x, door.y - 16, 'glow').setTint(cfg.colors.ember).setAlpha(0).setScale(0.7)
+        .setBlendMode(Phaser.BlendModes.ADD).setDepth(4);
+      w.posts[door.id] = { spr, glow };
+    });
+    const sd = scene.startData || {};
+    if (sd.door && scene.doorById(sd.door)) W.setCheckpoint(scene, scene.doorById(sd.door));
+    else W.lightPosts(scene);
+    W.drawMana(true);
+    G.UI.updateHUD();
+  };
+
+  /** Lights the post of the door that is your current checkpoint (if it is in this room). */
+  W.lightPosts = function (scene) {
+    const st = G.state, w = wv(scene);
+    Object.keys(w.posts || {}).forEach((id) => {
+      const on = st.spawnRoom === scene.rd.key && st.spawn && st.spawn.cp === id;
+      w.posts[id].spr.setTexture(on ? 'checkpoint_lit' : 'checkpoint');
+      w.posts[id].glow.setAlpha(on ? 0.4 : 0);
+    });
+  };
+  /** Gate checkpoint: respawn here after a fall, and autosave. */
+  W.setCheckpoint = function (scene, door) {
+    const st = G.state, key = scene.rd.key, side = door.tx < scene.rd.w / 2 ? 1 : -1;
+    const same = st.spawnRoom === key && st.spawn && st.spawn.cp === door.id;
+    st.spawn = { x: door.x + side * 26, y: door.y, cp: door.id };
+    st.spawnRoom = key;
+    G.Save.write(JSON.parse(JSON.stringify(Object.assign({}, st, { room: key }))), G.session.admin);
+    W.lightPosts(scene);
+    if (!same) {
+      const pst = wv(scene).posts[door.id];
+      if (pst) scene.burst('ember', pst.spr.x, door.y - 16, 10);
+      G.UI.toast('Checkpoint — game saved', 1300);
+    }
+  };
+
+  /**
+   * Safety net for respawns: a checkpoint saved before a room's map changed can point
+   * outside the room (Cymon falls forever and the stage keeps resetting). Checkpoints are
+   * tied to a door, so always respawn at that door's current spot; anything else that
+   * lands outside the room or inside a wall goes to the room's start marker.
+   */
+  W.fixSpawn = function (scene) {
+    const st = G.state, p = scene.player, b = p.body, rd = scene.rd, sd = scene.startData || {};
+    let door = null;
+    if (!sd.door && st.spawn && st.spawn.cp && st.spawnRoom === rd.key) door = scene.doorById(st.spawn.cp);
+    const bad = b.bottom > rd.pxH - 20 || b.top < 0 || b.right < 0 || b.left > rd.pxW || scene.solidPx(b.center.x, b.center.y, true);
+    if (!door && !bad) return;
+    let x, y;
+    if (door) { const side = door.tx < rd.w / 2 ? 1 : -1; x = door.x + side * 26; y = door.y; }
+    else if (scene.startMark) { x = scene.startMark.x; y = scene.startMark.y; }
+    else if (scene.doors.length) { const d = scene.doors[0], side = d.tx < rd.w / 2 ? 1 : -1; x = d.x + side * 26; y = d.y; }
+    else return;
+    p.rect.body.reset(x, y - b.height / 2);
+    if (st.spawnRoom === rd.key && st.spawn) { st.spawn.x = x; st.spawn.y = y; }
+  };
+
+  /** Is this locked door open now? */
+  W.doorOpen = function (scene, id) {
+    const st = G.state, lock = (scene.rd.room.locks || {})[id];
+    if (!lock) return true;
+    if (lock === 'gate') return st.gates.indexOf(scene.rd.key + ':' + id) !== -1;
+    if (lock === 'gorling') return st.gorlingFreed;
+    return true;
+  };
+  function removeBars(scene, id) {
+    const b = wv(scene).gateBars[id]; if (!b) return;
+    delete wv(scene).gateBars[id];
+    scene.tweens.add({ targets: b, alpha: 0, y: '-=24', duration: 700, onComplete: () => b.forEach((o) => o.destroy()) });
+  }
+  function bounceBack(scene, door) {
+    const p = scene.player, away = p.body.center.x < door.x ? -1 : 1;
+    p.body.setVelocityX(away * 150);
+    scene.doorLock = 0.9;
+  }
+  /** Called by PlayScene.useDoor. Return false to keep the door shut. */
+  W.canUseDoor = function (scene, door) {
+    const st = G.state, w = wv(scene), lock = (scene.rd.room.locks || {})[door.id], cfg = C();
+    if (w.boss && w.boss.fighting) {
+      bounceBack(scene, door); W.sfx('locked');
+      G.UI.toast('Gorling won\'t let you leave his hoard!', 1400);
+      return false;
+    }
+    if (!lock || W.doorOpen(scene, door.id)) return true;
+    if (lock === 'gate') {
+      const have = W.totalFragments(st), need = cfg.wonder.gateCost;
+      if (have >= need) {
+        st.gates.push(scene.rd.key + ':' + door.id);
+        removeBars(scene, door.id); W.sfx('gate');
+        scene.cameras.main.shake(400, 0.006);
+        G.UI.toast('The Vault Gate opens for ' + need + ' Wonder Fragments', 2400);
+        G.UI.updateHUD();
+        bounceBack(scene, door); scene.doorLock = 1.2;   // let the gate finish rising before you walk through
+        return false;
+      }
+      bounceBack(scene, door); W.sfx('locked');
+      G.UI.toast('The Vault Gate needs ' + need + ' Wonder Fragments — you have ' + have, 2200);
+      return false;
+    }
+    bounceBack(scene, door); W.sfx('locked');
+    G.UI.toast('Sealed. Something greedy guards this door.', 1600);
+    return false;
+  };
+
+  /* ------------------------------------------------------------------
+     WONDERCASTS — break with sword, throw, air stab, slam, or a head bump
+     ------------------------------------------------------------------ */
+  function breakCast(scene, tile) {
+    const st = G.state, cfg = C().wonder, w = wv(scene);
+    const cx = tile.pixelX + 8, cy = tile.pixelY + 8, k = tile.x + ',' + tile.y;
+    scene.layer.removeTileAt(tile.x, tile.y, true, true);
+    st.casts.push(scene.rd.key + ':' + k);
+    if (w.glows[k]) { w.glows[k].destroy(); delete w.glows[k]; }
+    if (w.floatCasts[k]) { w.floatCasts[k].spr.destroy(); delete w.floatCasts[k]; }
+    scene.burst('gold', cx, cy, 8); scene.burst('glass', cx, cy, 12);
+    W.sfx('cast');
+    const n = randInt(cfg.castMin, cfg.castMax);
+    for (let i = 0; i < n; i++) w.loot.push(new Loot(scene, 'shard', cx, cy, null, true));
+    const r = Math.random();
+    if (r < cfg.castManaChance) w.loot.push(new Loot(scene, 'mana', cx, cy, null, true));
+    else if (r < cfg.castManaChance + cfg.castHeartChance) w.loot.push(new Loot(scene, 'heart', cx, cy, null, true)); // v0.5.3: hearts instead of embers
+  }
+  /** Breaks every Wondercast (and falling cast / bolt) touching rect. Returns how many. */
+  W.hitCasts = function (scene, rect) {
+    if (!scene.wv || scene.wv.rd !== scene.rd) return 0;
+    const w = scene.wv;
+    let n = 0;
+    const tiles = scene.layer.getTilesWithinWorldXY(rect.x, rect.y, rect.width, rect.height);
+    for (const t of tiles) if (t && t.index === G.TILE.CAST) { breakCast(scene, t); n++; }
+    for (const d of w.droppers) if (d.state === 'fall' && hit(d.rect(), rect)) { d.shatter(); n++; }
+    for (const b of w.bolts) if (b.alive && hit(R(b.spr.x - 3, b.spr.y - 3, 6, 6), rect)) { b.pop(); }
+    return n;
+  };
+
+  /* ------------------------------------------------------------------
+     LOOT — Wonder Fragment shards and mana orbs (pop out, then drift to you)
+     ------------------------------------------------------------------ */
+  class Loot {
+    constructor(scene, kind, x, y, id, pop) {
+      this.scene = scene; this.kind = kind; this.id = id; this.alive = true; this.t = Math.random() * 6;
+      this.spr = scene.add.image(x, y, kind === 'mana' ? 'mana_orb' : kind === 'heart' ? 'heart_pickup' : 'shard').setDepth(12);
+      this.glow = scene.add.image(x, y, 'glow').setTint(kind === 'mana' ? 0x8fb7d6 : kind === 'heart' ? 0xff6b6b : 0xd8f2f7).setAlpha(0.35).setScale(0.55)
+        .setBlendMode(Phaser.BlendModes.ADD).setDepth(11);
+      if (W.shine && kind !== 'heart') W.shine.add(this, kind, kind === 'mana' ? 13 : 16); // v0.5.3: his gold shards and mana gems
+      this.baseY = y; this.magnet = pop ? 0.35 : 0;
+      if (pop) { this.popping = true; this.vx = rand(-70, 70); this.vy = rand(-230, -150); }
+      // v0.2.28: in the boss den, dropped shards and hearts don't wait forever — pick them up or lose them
+      if (!id && (kind === 'shard' || kind === 'heart') && scene.rd && scene.rd.room && scene.rd.room.boss)
+        this.life = C().wonder.bossLootLife || 8;
+    }
+    update(dt, p) {
+      const s = this.spr, sc = this.scene;
+      this.t += dt; this.magnet -= dt;
+      const px = p.body.center.x, py = p.body.center.y, dx = px - s.x, dy = py - s.y, d = Math.hypot(dx, dy);
+      if (this.magnet <= 0 && p.state !== 'dead' && d < C().wonder.magnetRange) {
+        const sp = 140 + (C().wonder.magnetRange - d) * 6;
+        s.x += (dx / (d || 1)) * sp * dt; s.y += (dy / (d || 1)) * sp * dt;
+        this.popping = false; this.baseY = s.y;
+      } else if (this.popping) {
+        this.vy = Math.min(this.vy + 650 * dt, 320);
+        const nx = s.x + this.vx * dt;
+        if (sc.solidPx(nx, s.y, true)) this.vx *= -0.5; else s.x = nx;
+        if (this.vy < 0 && sc.solidPx(s.x, s.y - 5, true)) this.vy = 0;
+        s.y += this.vy * dt;
+        if (this.vy > 0 && sc.solidPx(s.x, s.y + 4)) { s.y = Math.floor((s.y + 4) / 16) * 16 - 5; this.popping = false; this.baseY = s.y; }
+        if (s.y > sc.rd.pxH + 20) { this.remove(); return; }
+      } else {
+        s.y = this.baseY + Math.sin(this.t * 3) * 1.5;
+      }
+      if (this.kind === 'shard' && !(W.shine && W.shine.update(this))) s.setScale(Math.abs(Math.cos(this.t * 2.5)) * 0.5 + 0.5, 1);
+      this.glow.setPosition(s.x, s.y);
+      if (this.life !== undefined && this.magnet <= 0 && !(p.state !== 'dead' && d < C().wonder.magnetRange)) {
+        this.life -= dt;
+        const warn = 2.5;   // blinks faster and faster in its last seconds
+        const a = this.life > warn ? 1 : (Math.sin(this.life * (22 - this.life * 5)) > 0 ? 1 : 0.25);
+        s.setAlpha(a); this.glow.setAlpha(0.35 * a);
+        if (this.life <= 0) { sc.burst('glass', s.x, s.y, 2); this.remove(); return; }
+      }
+      if (p.state !== 'dead' && d < 10) this.collect();
+    }
+    collect() {
+      const st = G.state;
+      if (this.id) st.collected.push(this.id);
+      if (this.kind === 'heart') {
+        st.hp = Math.min(C().hearts.max, st.hp + C().wonder.heartHeal);
+        G.Audio.play('save'); G.UI.updateHUD(); G.UI.toast('+1 heart', 900);
+      } else if (this.kind === 'mana') {
+        st.mana = Math.min(C().mana.max, st.mana + C().mana.orbValue); W.sfx('mana'); W.drawMana();
+      } else {
+        st.shards++; W.sfx('shard'); G.UI.updateHUD();
+      }
+      this.scene.burst('glass', this.spr.x, this.spr.y, 3);
+      this.remove();
+    }
+    remove() { this.alive = false; if (W.shine) W.shine.remove(this); this.spr.destroy(); this.glow.destroy(); }
+  }
+
+  /* ------------------------------------------------------------------
+     FALLING WONDERCASTS — shake, drop, shatter (a few shards spill out)
+     ------------------------------------------------------------------ */
+  class Dropper {
+    /**
+     * temp:  one-shot (Gorling's scream) — never comes back.
+     * float: boss den style — drifts down out of the light shaft, hovers in place, then falls.
+     *        (Elsewhere Wondercasts hang under the ceiling as before.)
+     */
+    constructor(scene, x, y, temp, float) {
+      this.scene = scene; this.x0 = x; this.y0 = y; this.temp = temp; this.float = float;
+      this.spr = scene.add.image(x, y, 'cast_drop').setDepth(14).setScale(W.castScale());
+      // v0.2.37: a warm glow around the cask; it flickers when it is about to fall
+      this.glow = scene.add.image(x, y, 'glow').setTint(0xF0C24B).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0).setScale(1.1).setDepth(13);
+      this.state = 'wait'; this.t = 0; this.vy = 0; this.ph = Math.random() * 6;
+      if (float) this.arrive();
+      else if (temp) { this.state = 'shake'; this.t = C().hazards.dropperShake + 0.25; }
+    }
+    /** Float in from the light source at the top centre of the room. */
+    arrive() {
+      // come in through the hole in the ceiling (the light shaft), like a fly finding its way into a room
+      const H = W.lightHole(this.scene), s = this.spr;
+      this.sx = rand(H.x0, H.x1); this.sy = H.y;
+      this.side = Math.random() < 0.5 ? -1 : 1;
+      s.setPosition(this.sx, this.sy).setAngle(0).setVisible(true).setAlpha(0).setScale(0.8 * W.castScale());
+      this.state = 'arrive'; this.t = 0;
+    }
+    rect() { return R(this.spr.x - 6, this.spr.y - 6, 12, 13); }
+    update(dt, p) {
+      const s = this.spr, hz = C().hazards, sc = this.scene;
+      switch (this.state) {
+        case 'arrive': {
+          this.t += dt / hz.floatInTime;
+          const k = Math.min(1, this.t), e = k * k * (3 - 2 * k), wob = 1 - k * 0.6;
+          const tt = this.t * hz.floatInTime;
+          // poke through the hole first (straight down), then buzz over to its spot with a fly-like wobble
+          // v0.2.27: drifts down like a floating lantern — a slow, wide sway and a soft rock, no buzzing
+          const drop = Math.min(1, k * 3) * 26;
+          s.x = this.sx + (this.x0 - this.sx) * e + this.side * Math.sin(k * Math.PI) * 14 + Math.sin(tt * 1.6 + this.ph) * 3 * (1 - k * 0.5);
+          s.y = this.sy + drop + (this.y0 - this.sy - drop) * e + Math.sin(tt * 2.1 + this.ph) * 1.5 * wob;
+          s.setAlpha(Math.min(1, k * 2.5)).setScale((0.8 + 0.2 * k) * W.castScale()).setAngle(Math.sin(tt * 1.4 + this.ph) * 6);
+          if (k >= 1) {
+            s.setPosition(this.x0, this.y0);
+            if (this.temp) { this.state = 'shake'; this.t = (hz.dropperShake + 0.25) * 1.5; }
+            else this.state = 'wait';
+          }
+          break;
+        }
+        case 'wait': {
+          if (this.float) {   // lantern hover: a slow bob, a little side-to-side drift and a soft rock
+            const n = sc.time.now / 1000 + this.ph;
+            s.y = this.y0 + Math.sin(n * 1.1) * 3; s.x = this.x0 + Math.sin(n * 0.7) * 2.5; s.setAngle(Math.sin(n * 0.9) * 5);
+          }
+          const pb = p.body;
+          if (Math.abs(pb.center.x - s.x) < hz.dropperRange && pb.top > s.y && pb.top - s.y < 420) {
+            this.state = 'shake'; this.t = hz.dropperShake * (this.float ? 1.5 : 1); W.sfx('rumble');
+          }
+          break;
+        }
+        case 'shake':
+          this.t -= dt;
+          if (this.float) {   // a lantern's warning: it rocks harder and harder, then lets go
+            this.st = (this.st || 0) + dt;
+            s.x = this.x0 + Math.sin(this.st * 9) * 1.5; s.setAngle(Math.sin(this.st * 8) * (6 + this.st * 8));
+          } else {
+            s.x = this.x0 + (Math.random() - 0.5) * 3;
+          }
+          if (this.t <= 0) { this.state = 'fall'; this.vy = 0; this.ft = 0; this.st = 0; s.x = this.x0; }
+          break;
+        case 'fall':
+          if (this.float) {   // sinks slowly, swaying and rocking like a lantern
+            this.ft += dt;
+            this.vy = Math.min(this.vy + (hz.floatFallGravity || 110) * dt, hz.floatFallMax || 80);
+            s.y += this.vy * dt; s.x = this.x0 + Math.sin(this.ft * 2.2 + this.ph) * 6; s.setAngle(Math.sin(this.ft * 2 + this.ph) * 10);
+          } else {
+            this.vy = Math.min(this.vy + hz.dropperGravity * dt, 480);
+            s.y += this.vy * dt; s.angle += 200 * dt;
+          }
+          if (p.state !== 'dead' && hit(this.rect(), p.hitRect())) { p.hurt(s.x); this.shatter(); break; }
+          if (sc.solidPx(s.x, s.y + 7) || s.y > sc.rd.pxH) this.shatter();
+          break;
+        case 'gone':
+          this.t -= dt;
+          if (this.t <= 0 && !this.temp) {
+            if (this.float) { this.arrive(); break; }
+            s.setPosition(this.x0, this.y0).setAngle(0).setVisible(true).setAlpha(0);
+            sc.tweens.add({ targets: s, alpha: 1, duration: 400 });
+            this.state = 'wait';
+          }
+          break;
+      }
+      this.syncGlow();
+    }
+    /** v0.2.37: the glow follows the cask, breathes gently, and flickers hard while it shakes loose. */
+    syncGlow() {
+      const g = this.glow, s = this.spr;
+      if (!g || !g.active) return;
+      if (this.state === 'gone' || this.state === 'fall' || !s.visible) { g.setAlpha(0); return; }   // no glow once it drops
+      g.setPosition(s.x, s.y);
+      const base = this.state === 'shake' ? (Math.random() < 0.5 ? 0.15 : 0.85) : 0.42 + Math.sin(this.scene.time.now / 500 + this.ph) * 0.08;
+      g.setAlpha(base * s.alpha).setScale(this.state === 'shake' ? 1.1 + Math.random() * 0.25 : 1.1);
+    }
+    shatter() {
+      if (this.state === 'gone') return;
+      const s = this.spr, sc = this.scene;
+      sc.burst('gold', s.x, s.y, 6); sc.burst('glass', s.x, s.y, 10);
+      W.sfx('cast'); sc.cameras.main.shake(80, 0.003);
+      const boss = sc.rd.room.boss && wv(sc).boss;
+      if (boss) { if (boss.fighting) W.summonCritter(sc, s.x, s.y); }   // v0.2.38: in the boss den a cask lets a critter out instead
+      else {
+        for (let i = 0; i < C().wonder.shatterShards; i++) wv(sc).loot.push(new Loot(sc, 'shard', s.x, s.y - 4, null, true));
+        if (Math.random() < C().wonder.dropHeartChance) wv(sc).loot.push(new Loot(sc, 'heart', s.x, s.y - 4, null, true));
+      }
+      this.state = 'gone'; this.t = C().hazards.dropperRespawn;
+      if (this.temp) { this.dead = true; s.destroy(); if (this.glow) this.glow.destroy(); } else s.setVisible(false);
+    }
+    /** Fade out quietly (used when the boss fight ends). */
+    vanish() {
+      if (this.dead) return;
+      this.dead = true;
+      const g = this.glow;
+      this.scene.tweens.add({ targets: g ? [this.spr, g] : this.spr, alpha: 0, duration: 300, onComplete: () => { this.spr.destroy(); if (g) g.destroy(); } });
+    }
+  }
+  /** v0.2.38: a Shellcrawler scuttles out of a broken cask in the boss den (at most a few alive at once). */
+  W.summonCritter = function (sc, x, y) {
+    const Crawl = G.Enemies && G.Enemies.s; if (!Crawl || !sc.enemies) return;
+    if (sc.enemies.filter((e) => e.alive && e.critter).length >= (C().hazards.critterMax || 4)) return;
+    const e = new Crawl(sc, x, floorBelow(sc, x, y - 4, 240));
+    e.critter = true; e.dir = Math.random() < 0.5 ? -1 : 1;
+    sc.enemies.push(e);
+    e.spr.setAlpha(0); sc.tweens.add({ targets: e.spr, alpha: 1, duration: 250 });
+  };
+  /** The boss den's light source: the shaft of light at the top centre. */
+  W.lightSource = (scene) => ({ x: scene.rd.pxW / 2, y: 40 });
+  /** The hole in the ceiling that the light comes through (the room's first light shaft). */
+  W.lightHole = function (scene) {
+    const sh = (scene.rd.room.shafts || [])[0];
+    if (!sh) { const c = scene.rd.pxW / 2; return { x0: c - 40, x1: c + 40, y: 20 }; }
+    return { x0: sh[0] * 16 + 10, x1: (sh[1] + 1) * 16 - 10, y: 20 };
+  };
+  /** End of the boss fight: no more falling Wondercasts in the den. */
+  W.stopDroppers = function (scene) {
+    const w = wv(scene);
+    w.droppers.forEach((d) => { if (d.state === 'fall') d.temp = true; else d.vanish(); });
+  };
+  /** First solid tile above (x, y): returns the y just under it. */
+  function ceilingAbove(scene, x, y) {
+    for (let yy = y; yy > 8; yy -= 8) if (scene.solidPx(x, yy)) return Math.floor(yy / 16) * 16 + 24;
+    return 40;
+  }
+  W.dropAt = function (scene, x, fromY) {
+    if (scene.rd.room.boss) {
+      // boss den: float down from the light, hover above Cymon, then fall
+      const b = wv(scene).boss; if (!b || !b.fighting) return;
+      const y = Math.max(ceilingAbove(scene, x, fromY), fromY - 80);
+      if (fromY - y < 40) return;
+      wv(scene).droppers.push(new Dropper(scene, x, y, true, true));
+      return;
+    }
+    const y = ceilingAbove(scene, x, fromY);
+    if (fromY - y < 40) return;      // too low a ceiling to fall from
+    wv(scene).droppers.push(new Dropper(scene, x, y, true));
+  };
+
+  /* ------------------------------------------------------------------
+     FLYING MONSTERS (Enemy base class comes from Entities.html)
+     ------------------------------------------------------------------ */
+  const Enemy = Object.getPrototypeOf(G.Enemies.s);
+
+  /** Shardwing — now a Nazari ghost too (same look as the ghost-eel): it hangs still, then swoops down at
+   *  you in an arc. Stomp or cut it. */
+  class Shardwing extends Enemy {
+    constructor(scene, x, y) {
+      const art = scene.textures.exists('eel');
+      const s = art ? scene.add.sprite(x, y, 'eel', 0).setDepth(15) : scene.add.image(x, y, 'shardwing_a').setDepth(15);
+      super(scene, s);
+      this.stompable = true; this.perchX = x; this.perchY = y; this.state = 'perch'; this.t = 0; this.cd = 0; this.dir = -1; this.flapT = 0;
+      this.art = art; this.gt = Math.random() * 6;
+      if (art) Ghost.add(this, scene, s, x, y);
+    }
+    rect() { return this.art ? R(this.spr.x - 12, this.spr.y - 6, 24, 11) : R(this.spr.x - 6, this.spr.y - 4, 12, 8); }
+    die(c) {
+      if (!this.alive) return;
+      if (this.art) Ghost.remove(this);
+      super.die(c);
+    }
+    update(dt, p) {
+      if (!this.alive) return;
+      const s = this.spr, cfg = C().flyers.shardwing, pb = p.body, sc = this.scene;
+      this.flapT += dt * (this.state === 'perch' ? 6 : 14);
+      if (!this.art) s.setTexture(Math.floor(this.flapT) % 2 ? 'shardwing_b' : 'shardwing_a');
+      switch (this.state) {
+        case 'perch':
+          this.cd -= dt;
+          s.y = this.perchY + Math.sin(this.flapT * 0.5) * 2;
+          if (this.cd <= 0 && Math.abs(pb.center.x - s.x) < cfg.trigger && pb.center.y > s.y && pb.center.y - s.y < 170) {
+            this.state = 'swoop'; this.t = 0; this.dir = U.sign(pb.center.x - s.x) || 1;
+            this.depth = U.clamp(pb.center.y - s.y, 30, 150); this.sx = s.x; this.sy = this.perchY;
+            W.sfx('swoop');
+          }
+          break;
+        case 'swoop':
+          this.t += dt / cfg.swoopTime;
+          s.x = this.sx + this.dir * cfg.swoopDist * this.t;
+          s.y = this.sy + this.depth * Math.sin(Math.PI * Math.min(1, this.t));
+          if (this.t >= 1 || sc.solidPx(s.x + this.dir * 7, s.y)) { this.state = 'rise'; }
+          break;
+        case 'rise':
+          s.y = U.approach(s.y, this.sy, 70 * dt);
+          if (s.y <= this.sy + 0.5) { this.state = 'perch'; this.perchX = s.x; this.cd = cfg.cooldown; }
+          break;
+      }
+      if (this.art) {
+        // the ghost look: a faint wisp while it hangs, a full smoke trail while it swoops
+        const want = this.state === 'swoop' ? 1 : this.state === 'rise' ? 0.6 : 0.3;
+        this.fade += (want - this.fade) * Math.min(1, dt * 3);
+        this.gt += dt;
+        Ghost.update(this, dt, this.state === 'swoop' ? 9 : 5, this.gt);
+      } else s.setFlipX(this.dir > 0);
+    }
+  }
+
+  /** Hoardwisp — now an emberbug (v0.2.23): it keeps its distance and spits fireballs at you. Just before it
+   *  fires it crackles, throwing off more and more sparks (v0.2.26). Stomp or cut it. */
+  class Hoardwisp extends Enemy {
+    constructor(scene, x, y) {
+      const art = scene.textures.exists('emberbug');
+      const s = art ? scene.add.sprite(x, y, 'emberbug', 0).setDepth(15) : scene.add.image(x, y, 'wisp').setDepth(15);
+      super(scene, s);
+      this.art = art; this.dir = -1;
+      if (art) Embers.add(this, scene, s, { scale: 0.48, glow: 1.0, spark: 0.26, freq: 90 });
+      else this.glow = scene.add.image(x, y, 'glow').setTint(C().colors.lantern).setAlpha(0.3).setScale(0.9).setBlendMode(Phaser.BlendModes.ADD).setDepth(14);
+      this.stompable = true; this.baseX = x; this.baseY = y; this.t = Math.random() * 6;
+      this.fireT = C().flyers.hoardwisp.fireEvery * rand(0.5, 1); this.state = 'float';
+    }
+    rect() { return this.art ? R(this.spr.x - 8, this.spr.y - 6, 16, 12) : R(this.spr.x - 5, this.spr.y - 6, 10, 11); }
+    update(dt, p) {
+      if (!this.alive) return;
+      const s = this.spr, cfg = C().flyers.hoardwisp, pb = p.body;
+      this.t += dt;
+      const dx = pb.center.x - s.x, dy = pb.center.y - s.y, d = Math.hypot(dx, dy);
+      if (d < cfg.range * 1.3) {
+        const want = U.clamp(pb.center.x - (U.sign(dx) || 1) * cfg.keepDist, this.baseX - cfg.leash, this.baseX + cfg.leash);
+        s.x = U.approach(s.x, want, cfg.speed * dt);
+      }
+      s.y = this.baseY + Math.sin(this.t * 2) * 6;
+      this.dir = dx < 0 ? -1 : 1;
+      if (this.art) { Embers.update(this, dt); s.setAngle(this.dir * 6); }   // leans toward you
+      else { s.setFlipX(dx < 0); this.glow.setPosition(s.x, s.y); }
+      if (this.state === 'float') {
+        this.fireT -= dt;
+        if (this.fireT <= 0 && d < cfg.range && p.state !== 'dead') { this.state = 'charge'; this.chargeT = cfg.charge; }
+        if (!this.art) this.glow.setScale(0.9).setAlpha(0.3).setTint(C().colors.lantern);
+        if (this.art) Embers.charge(this, 0);
+      } else {
+        this.chargeT -= dt;
+        const k = 1 - this.chargeT / cfg.charge;
+        if (this.art) Embers.charge(this, k);   // embers: more and more sparks crackle off it as it winds up
+        else this.glow.setScale(0.9 + k * 0.8).setAlpha(0.55).setTint(C().colors.ember);
+        if (this.chargeT <= 0) {
+          const a = Math.atan2(dy, dx);
+          wv(this.scene).bolts.push(new Bolt(this.scene, s.x, s.y + (this.art ? 4 : 0), Math.cos(a) * cfg.boltSpeed, Math.sin(a) * cfg.boltSpeed, this.art ? 'fire' : false));
+          W.sfx('bolt');
+          if (this.art) { Embers.charge(this, 0); Embers.burst(this.scene, s.x, s.y + 5, 8); }   // a spit of sparks as it fires
+          this.state = 'float'; this.fireT = cfg.fireEvery;
+        }
+      }
+    }
+    die(c) {
+      if (!this.alive) return;
+      if (this.art) Embers.remove(this, this.scene);
+      else { this.glow.destroy(); this.scene.burst('ember', this.spr.x, this.spr.y, 8); }
+      super.die(c === undefined ? 0.5 : c);
+    }
+  }
+  class Bolt {
+    constructor(scene, x, y, vx, vy, kind) {
+      this.scene = scene; this.vx = vx; this.vy = vy; this.life = 3; this.alive = true;
+      this.ghost = kind === true; this.fire = kind === 'fire' && scene.textures.exists('ember_ball'); this.t = 0;
+      if (this.fire) {   // the emberbug's spit: a white-hot fireball shedding flickering embers behind it
+        this.spr = scene.add.image(x, y, 'ember_ball').setDepth(16).setBlendMode(Phaser.BlendModes.ADD).setScale(0.7);
+        this.halo = scene.add.image(x, y, 'glow').setTint(0xff7a24).setAlpha(0.35).setScale(0.8).setBlendMode(Phaser.BlendModes.ADD).setDepth(15);
+        this.trail = Embers.sparks(scene, this.spr, { spread: 3, life: 600, size: 0.28, freq: 26, depth: 15 });
+      } else {
+        this.spr = scene.add.image(x, y, 'wisp_bolt').setDepth(16).setBlendMode(Phaser.BlendModes.ADD);
+        if (this.ghost) this.spr.setTint(0x9fc2f0);   // ghost shots match the Nazari blue
+      }
+    }
+    update(dt, p) {
+      if (!this.alive) return;
+      const s = this.spr;
+      s.x += this.vx * dt; s.y += this.vy * dt; this.life -= dt; this.t += dt;
+      if (this.fire) {
+        s.setScale(0.7 + Math.sin(this.t * 32) * 0.06 + Math.random() * 0.04);
+        this.halo.setPosition(s.x, s.y).setAlpha(0.3 + Math.random() * 0.1);
+      }
+      const hr = this.fire ? 4 : 3;
+      if (p.state !== 'dead' && hit(R(s.x - hr, s.y - hr, hr * 2, hr * 2), p.hitRect())) { p.hurt(s.x); this.pop(); return; }
+      if (this.life <= 0 || this.scene.solidPx(s.x, s.y, true)) this.pop();
+    }
+    pop() {
+      if (!this.alive) return; this.alive = false;
+      if (this.fire) {
+        Embers.burst(this.scene, this.spr.x, this.spr.y, 12);
+        this.halo.destroy(); this.trail.stop();
+        const tr = this.trail; this.scene.time.delayedCall(700, () => tr.destroy());
+      } else if (!this.ghost) this.scene.burst('ember', this.spr.x, this.spr.y, 5);
+      this.spr.destroy();
+    }
+  }
+
+  /** Shared look of the Nazari ghost (v0.2.21): wispy body, soft glow, a faint mist and a flowing trail of
+   *  curling smoke. Used by the ghost-eel and by the swooping Shardwing, each keeping its own movement.
+   *  e.fade (0..1) sets how much new smoke it gives off; e.dir (-1 / 1) is the way it faces. */
+  const Ghost = {
+    add(e, scene, s, x, y) {
+      e.fade = 1; e.offX = -e.dir;
+      s.setScale(0.42).setAlpha(0.9);   // the wispy art is already see-through at the edges
+      e.glow = scene.add.image(x, y, 'glow').setTint(0x8fb3e6).setAlpha(0.14).setScale(2.2)
+        .setBlendMode(Phaser.BlendModes.ADD).setDepth(14);
+      const rnd = (lo, hi) => lo + Math.random() * (hi - lo);
+      // soft darker mist underneath (a real smoke wisp, tinted to its pale ghost blues)
+      const smoke = scene.textures.exists('eel_smoke');
+      e.mist = scene.add.particles(0, 0, smoke ? 'eel_smoke' : (scene.textures.exists('wv_mote') ? 'wv_mote' : 'px'), {
+        follow: s, x: { min: -4, max: 4 }, y: { min: -5, max: 4 }, lifespan: { min: 2600, max: 4200 },
+        speedX: 10, speedY: { min: -4, max: 2 }, rotate: { min: 65, max: 115 },
+        scale: smoke ? { start: 0.18, end: 0.55 } : { start: 0.7, end: 3 },
+        alpha: { onEmit: (p) => { p.a0 = (smoke ? 0.2 : 0.06) * e.fade; return p.a0; }, onUpdate: (p, k, t) => p.a0 * (1 - t) },
+        tint: [0x9db6dc, 0x8aa6d2, 0x7a97c4], frequency: smoke ? 150 : 55
+      }).setDepth(13);
+      // the trail: a steady stream of curling smoke wisps pouring off its head and body, each slowly turning,
+      // spreading and fading like real smoke (a little brighter than the mist)
+      const tex2 = scene.textures.exists('eel_smoke2') ? 'eel_smoke2' : null;
+      e.curls = tex2 ? scene.add.particles(0, 0, tex2, {
+        follow: s, x: { min: -6, max: 5 }, y: { min: -4, max: 4 }, lifespan: { min: 2400, max: 3800 },
+        speedX: 12, speedY: { min: -5, max: 3 },
+        rotate: {   // points back along its path, then slowly twists as it drifts
+          onEmit: (p) => { p.r0 = -90 * e.dir + rnd(-28, 28); p.spin = rnd(-45, 45); return p.r0; },
+          onUpdate: (p, k, t) => p.r0 + p.spin * t
+        },
+        scaleX: { onEmit: (p) => { p.s0 = rnd(0.13, 0.2); p.flip = Math.random() < 0.5 ? -1 : 1; return p.s0 * p.flip; },
+          onUpdate: (p, k, t) => p.s0 * p.flip * (1 + t * 1.6) },
+        scaleY: { onEmit: (p) => p.s0, onUpdate: (p, k, t) => p.s0 * (1 + t * 1.3) },
+        alpha: { onEmit: (p) => { p.a0 = 0.5 * e.fade; return 0; }, onUpdate: (p, k, t) => Math.min(1, t * 6) * (1 - t) * p.a0 },
+        tint: [0xd2e0f4, 0xc0d3ee, 0xadc4e6], frequency: 110
+      }).setDepth(14) : null;
+    },
+    /** Each frame: tail ripple, facing, flicker, and the smoke pouring off behind it (glides round on turns). */
+    update(e, dt, fps, time) {
+      const s = e.spr;
+      s.setFrame(Math.floor(time * fps * 2) % 12).setFlipX(e.dir > 0);   // the art faces left
+      s.setAlpha(0.86 + Math.sin(time * 2.3) * 0.08);                // a faint ghostly flicker
+      e.glow.setPosition(s.x + e.dir * 2, s.y);
+      e.offX += (-e.dir - e.offX) * Math.min(1, dt * 2);             // -1..1, eased
+      e.mist.followOffset.x = e.offX * 10; e.mist.speedX = e.offX * 10 * e.fade;
+      if (e.curls) { e.curls.speedX = e.offX * 12 * e.fade; e.curls.followOffset.x = e.offX * 3; }
+    },
+    remove(e) {
+      if (e.glow) e.glow.destroy();
+      if (e.mist) { const m = e.mist; m.stop(); e.scene.time.delayedCall(4300, () => m.destroy()); }
+      if (e.curls) { const c = e.curls; c.stop(); e.scene.time.delayedCall(3900, () => c.destroy()); }
+    }
+  };
+
+  /** Glimmermoth → now the Nazari ghost-eel: drifts slowly left and right; it eases to a stop and turns
+   *  smoothly at each end, its smoke settling as it turns. Stomp it or cut it. */
+  class Glimmermoth extends Enemy {
+    constructor(scene, x, y) {
+      const art = scene.textures.exists('eel');
+      const s = scene.add.sprite(x, y, art ? 'eel' : 'moth_a', 0).setDepth(15);
+      super(scene, s);
+      this.art = art; this.stompable = true; this.baseX = x; this.baseY = y; this.t = Math.random() * 6; this.dir = -1;
+      if (art) Ghost.add(this, scene, s, x, y);
+    }
+    rect() { return this.art ? R(this.spr.x - 12, this.spr.y - 6, 24, 11) : R(this.spr.x - 6, this.spr.y - 4, 12, 8); }
+    die(c) {
+      if (!this.alive) return;
+      if (this.art) Ghost.remove(this);
+      super.die(c);
+    }
+    update(dt) {
+      if (!this.alive) return;
+      const s = this.spr, cfg = C().flyers.glimmermoth;
+      this.t += dt;
+      // smooth back-and-forth: glides to a stop at each end instead of snapping round
+      const w = cfg.speed / Math.max(1, cfg.range);
+      const x = this.baseX + Math.sin(this.t * w) * cfg.range, vx = Math.cos(this.t * w);
+      if (!this.scene.solidPx(x + Math.sign(vx) * 12, s.y)) s.x = x;   // never drifts into a wall
+      if (Math.abs(vx) > 0.05) this.dir = vx > 0 ? 1 : -1;
+      s.y = this.baseY + Math.sin(this.t * cfg.freq) * cfg.amp;
+      if (this.art) {
+        this.fade = Math.min(1, Math.abs(vx) * 1.6);                 // fades the trail as it slows to turn
+        Ghost.update(this, dt, cfg.fps, this.t);
+      } else s.setTexture(Math.floor(this.t * 10) % 2 ? 'moth_b' : 'moth_a').setFlipX(this.dir > 0);
+    }
+  }
+
+  /* ------------------------------------------------------------------
+     GORLING (Greed) — chase him around his hoard.
+     States: intro → idle ⇄ leap / tellScream → scream / tellScratch → scratch → recover … → yield → guide
+     Scream: one straight blast along the ground in front of him (jump it) + a Wondercast or two fall near you.
+     Scratch: a fast clawed lunge along his ledge.
+     Every hit he lands also steals Wonder Fragments (his greed).
+     ------------------------------------------------------------------ */
+  /** v0.2.35: the floor top under (x, y): the first solid pixel scanning down (y itself if none within range). */
+  function floorBelow(scene, x, y, range) {
+    let yy = Math.floor(y) - 2;
+    if (scene.solidPx(x, yy)) { while (yy > 0 && scene.solidPx(x, yy - 1)) yy--; return yy + 1; }   // started inside the floor: use its top
+    const end = yy + (range || 48);
+    for (; yy < end; yy++) if (scene.solidPx(x, yy)) return yy + 1;   // +1: feet press into the floor a touch so they read as touching
+    return y;
+  }
+  /** v0.2.37: a soft, blurred oval shadow (made once on a canvas). */
+  function softShadowTex(scene) {
+    if (scene.textures.exists('wv_shadow')) return;
+    const cv = document.createElement('canvas'); cv.width = 128; cv.height = 32;
+    const x = cv.getContext('2d');
+    x.filter = 'blur(3px)'; x.translate(64, 16); x.scale(1, 0.22);
+    const g = x.createRadialGradient(0, 0, 0, 0, 0, 56);
+    g.addColorStop(0, 'rgba(0,0,0,0.8)'); g.addColorStop(0.55, 'rgba(0,0,0,0.4)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+    x.fillStyle = g; x.fillRect(-64, -72, 128, 144);
+    scene.textures.addCanvas('wv_shadow', cv);
+  }
+  /** Remove a scream soundwave and its light / sparkles (the sparkles finish fading first). */
+  function killWave(wave) {
+    wave.g.destroy();
+    if (wave.light) wave.light.destroy();
+    if (wave.sparks) { const sp = wave.sparks; sp.stop(); sp.scene.time.delayedCall(700, () => sp.destroy()); }
+  }
+  class Gorling extends Enemy {
+    constructor(scene, x, y, waypoints) {
+      const art = scene.textures.exists('gb_jump');
+      const s = art ? scene.add.image(x, floorBelow(scene, x, y), 'gb_scream', 6).setOrigin(0.5, GB_OY).setScale(0.4).setDepth(16)
+                    : scene.add.image(x, y, 'gorling').setOrigin(0.5, 1).setDepth(16);
+      super(scene, s);
+      this.art = art; this.bs = art ? 0.4 : 1;   // v0.2.35: drawn 20% smaller
+      const cfg = C().gorling;
+      this.stompable = true; this.hp = this.maxHp = cfg.hp; this.phase = 1;
+      this.facing = -1; this.state = 'intro'; this.t = 1.6; this.attackCd = 1.2; this.inv = 0; this.flashT = 0;
+      this.fighting = true; this.wps = waypoints.length ? waypoints : [{ x, y }]; this.waves = [];
+      if (art) this.wps = this.wps.map((wp) => ({ x: wp.x, y: floorBelow(scene, wp.x, wp.y) }));   // v0.2.36: stand ON the floor (after the spots exist)
+      this.shadow = art ? (softShadowTex(scene), scene.add.image(x, y, 'wv_shadow').setDepth(15).setScale(0.32))   // v0.2.37: soft, blurred
+                        : scene.add.ellipse(x, y, 34, 5, 0x000000, 0.35).setDepth(15);
+      W.bossBar(true, 1);
+      scene.time.delayedCall(700, () => { W.sfx('scream'); scene.cameras.main.shake(300, 0.004); });   // the room title already names him
+    }
+    rect() { const s = this.spr; return this.art ? R(s.x - 14, s.y - 18, 28, 18) : R(s.x - 17, s.y - 22, 34, 22); }
+    harmful() { return false; }          // Gorling deals his own damage (so he can steal)
+    mul() { return this.phase === 2 ? C().gorling.phase2Speed : 1; }
+    face(dx) { if (Math.abs(dx) > 4) this.facing = dx > 0 ? 1 : -1; }
+
+    update(dt, p) {
+      const s = this.spr, cfg = C().gorling, pb = p.body;
+      const dx = pb.center.x - s.x, dy = pb.bottom - s.y, dist = Math.hypot(dx, dy);
+      this.t -= dt; this.inv -= dt; this.attackCd -= dt; this.flashT -= dt;
+      if (this.flashT <= 0) s.clearTint();
+      s.setScale(this.bs);
+      let tex = 'gorling', ox = 0;
+      switch (this.state) {
+        case 'intro':
+          this.face(dx); tex = 'gorling_scream';
+          if (this.t <= 0) { this.state = 'idle'; this.t = 0.4; }
+          break;
+        case 'idle':
+          this.face(dx);
+          s.setScale(this.bs, this.bs * (1 + Math.sin(this.scene.time.now / 160) * 0.03));
+          if (this.t <= 0) this.decide(p, dx, dy, dist);
+          break;
+        case 'leap': {
+          this.lt += dt / this.ldur;
+          const k = Math.min(1, this.lt);
+          s.x = this.l0.x + (this.l1.x - this.l0.x) * k;
+          s.y = this.l0.y + (this.l1.y - this.l0.y) * k - this.lh * 4 * k * (1 - k);
+          tex = k < 0.5 ? 'gorling' : 'gorling_crouch';
+          if (k >= 1) {
+            this.cur = this.l1;
+            this.scene.burst('dust', s.x - 8, s.y, 4); this.scene.burst('dust', s.x + 8, s.y, 4);
+            this.scene.burst('gold', s.x, s.y - 4, 4);      // gold clatters away under his paws
+          W.sfx('bossLand'); // his landing growl (Sounds.html)
+            if (this.after) { this.state = this.after; this.after = null; }
+            else { this.state = 'idle'; this.t = rand(0.6, 1.2) * cfg.idleTime / this.mul(); }
+          }
+          break;
+        }
+        case 'tellScream':
+          tex = 'gorling_scream'; ox = (Math.random() - 0.5) * 2;
+          if (this.t <= 0) this.doScream(p);
+          break;
+        case 'scream':
+          tex = 'gorling_scream';
+          if (this.t <= 0) { this.state = 'recover'; this.t = 0.5; }
+          break;
+        case 'tellScratch':
+          tex = 'gorling_crouch'; ox = (Math.random() - 0.5) * 1.5;
+          if (this.t <= 0) {
+            this.state = 'scratch'; this.t = cfg.lungeTime; this.ext = ledgeExtent(this.scene, s.x, s.y);
+            W.sfx('scratch'); this.lastAtk = 'scratch'; if (this.art) this.clawFx();
+          }
+          break;
+        case 'scratch': {
+          tex = 'gorling_crouch';
+          const nx = U.clamp(s.x + this.facing * cfg.lungeSpeed * this.mul() * dt, this.ext[0], this.ext[1]);
+          const stuck = nx === s.x;
+          s.x = nx;
+          if (this.cfx && this.cfx.active) this.cfx.setPosition(s.x + this.facing * 19, s.y - 13);
+          if (Math.random() < 0.6) this.scene.burst('dust', s.x - this.facing * 10, s.y, 1);
+          const claw = R(this.facing > 0 ? s.x + 8 : s.x - 34, s.y - 22, 26, 20);
+          this.clawRect = claw;
+          if (p.state !== 'dead' && hit(claw, p.hitRect())) this.hurtPlayer(p);
+          if (this.t <= 0 || stuck) { this.state = 'recover'; this.t = 0.45; this.clawRect = null; }
+          break;
+        }
+        case 'recover':
+          if (this.t <= 0) {
+            if (Math.random() < 0.6) this.flee(p);
+            else { this.state = 'idle'; this.t = cfg.idleTime * 0.6 / this.mul(); }
+          }
+          break;
+        case 'yield':
+          tex = 'gorling_sit';
+          s.setScale(this.bs, this.bs * (1 + Math.sin(this.scene.time.now / 300) * 0.02));
+          break;
+        case 'guide':
+          tex = 'gorling_sit'; this.face(dx);
+          s.setScale(this.bs, this.bs * (1 + Math.sin(this.scene.time.now / 300) * 0.02));
+          break;
+      }
+      if (this.art) {   // v0.2.34: pick the frame of the new art for what he is doing
+        const now = this.scene.time.now, prog = (d) => Math.max(0, Math.min(0.999, 1 - this.t / d));
+        let key = 'gb_jump', f = [0, 1, 2, 1][Math.floor(now / 200) % 4];
+        switch (this.state) {
+          case 'intro': case 'scream': key = 'gb_scream'; f = 6 + Math.floor(now / 90) % 6; break;
+          case 'leap': f = 3 + Math.min(5, Math.floor(Math.min(1, this.lt) * 6)); break;
+          case 'tellScream': key = 'gb_scream'; f = Math.floor(prog(this.tdur || cfg.screamTell) * 6); break;
+          case 'tellScratch': key = 'gb_claw'; f = Math.floor(prog(this.tdur || cfg.scratchTell) * 5); break;
+          case 'scratch': key = 'gb_claw'; f = 5 + Math.floor(prog(cfg.lungeTime) * 4); break;
+          case 'recover': if (this.lastAtk === 'scratch') { key = 'gb_claw'; f = 9 + Math.floor(prog(0.45) * 3); } break;
+          case 'yield': key = 'gb_scared'; f = 0; break;
+          case 'guide': key = 'gb_follow'; f = 0; break;
+        }
+        s.setTexture(key, f).setFlipX(this.facing > 0);
+      } else s.setTexture(tex).setFlipX(this.facing < 0);
+      if (ox) s.x += ox;
+      if (this.art) {
+        const gy = floorBelow(this.scene, s.x, s.y - 2, 320), up = Math.max(0, gy - s.y);
+        this.shadow.setPosition(s.x, gy - 1).setScale(0.32 * Math.max(0.45, 1 - up / 140)).setAlpha(Math.max(0.35, 1 - up / 160));
+      } else this.shadow.setPosition(s.x, this.state === 'leap' ? this.l1.y : s.y);
+
+      // body contact (a stomp from above is handled by the Play scene instead)
+      if (this.fighting && p.state !== 'dead' && this.state !== 'intro' && hit(this.rect(), p.hitRect())) {
+        const stomping = pb.velocity.y > 30 && (p.prevBottomLast !== undefined ? p.prevBottomLast : pb.bottom) <= this.rect().y + 6;
+        if (!stomping) this.hurtPlayer(p);
+      }
+      // scream shockwaves
+      for (const wave of this.waves) {
+        wave.x += wave.dir * cfg.waveSpeed * this.mul() * dt; wave.dist += cfg.waveSpeed * this.mul() * dt;
+        wave.g.setPosition(wave.x, wave.art ? wave.y - 24 : wave.y).setAlpha(1 - wave.dist / cfg.waveRange);
+        if (wave.light) wave.light.setPosition(wave.x, wave.y - 24).setAlpha(0.45 * (1 - wave.dist / cfg.waveRange));
+        if (wave.art) wave.g.setFrame(Math.min(7, Math.floor(wave.dist / cfg.waveRange * 8)));   // the soundwave swells, then thins out
+        if (p.state !== 'dead' && hit(R(wave.x - 7, wave.y - 22, 14, 22), p.hitRect())) this.hurtPlayer(p);
+        if (wave.dist >= cfg.waveRange) { killWave(wave); wave.dead = true; }
+      }
+      this.waves = this.waves.filter((wave) => !wave.dead);
+    }
+
+    decide(p, dx, dy, dist) {
+      const cfg = C().gorling;
+      if (this.attackCd <= 0 && Math.abs(dy) < 28 && Math.abs(dx) < cfg.scratchRange) {
+        this.face(dx); this.state = 'tellScratch'; this.t = this.tdur = cfg.scratchTell / this.mul(); this.attackCd = cfg.attackCooldown / this.mul();
+        this.scene.burst('silver', this.spr.x + this.facing * 16, this.spr.y - 10, 4);   // claw glint = tell
+      } else if (this.attackCd <= 0 && dist < cfg.screamRange) {
+        this.startScream();
+      } else if (dist < cfg.fleeRange) {
+        this.flee(p);
+      } else if (this.attackCd <= 0 && Math.random() < 0.35) {
+        this.startScream();
+      } else {
+        const here = this.cur || { x: this.spr.x, y: this.spr.y };
+        const near = this.wps.filter((w) => w !== this.cur && Math.hypot(w.x - here.x, w.y - here.y) < 260);
+        this.leapTo(near.length ? near[randInt(0, near.length - 1)] : this.wps[randInt(0, this.wps.length - 1)]);
+      }
+    }
+    startScream() {
+      const cfg = C().gorling;
+      this.state = 'tellScream'; this.t = this.tdur = cfg.screamTell / this.mul(); this.attackCd = cfg.attackCooldown / this.mul();
+      if (!this.art) { this.spr.setTint(0xffb08a); this.flashT = this.t; }   // v0.2.35: the new art rears up instead of flushing red
+    }
+    flee(p) {
+      const pb = p.body, here = this.cur || { x: this.spr.x, y: this.spr.y };
+      let opts = this.wps.filter((w) => w !== this.cur && Math.hypot(w.x - pb.center.x, w.y - pb.bottom) > 150 && Math.hypot(w.x - here.x, w.y - here.y) < 300);
+      if (!opts.length) opts = this.wps.slice().sort((a, b) => Math.hypot(b.x - pb.center.x, b.y - pb.bottom) - Math.hypot(a.x - pb.center.x, a.y - pb.bottom)).slice(0, 2);
+      this.leapTo(opts[randInt(0, opts.length - 1)]);
+    }
+    leapTo(target, after) {
+      const s = this.spr;
+      this.state = 'leap'; this.after = after || null;
+      this.l0 = { x: s.x, y: s.y }; this.l1 = target; this.lt = 0;
+      const d = Math.hypot(target.x - s.x, target.y - s.y);
+      this.ldur = (0.45 + d / 650) / this.mul();
+      this.lh = 30 + Math.max(0, s.y - target.y) * 0.7;
+      this.face(target.x - s.x);
+      W.sfx('leap');
+    }
+    doScream(p) {
+      const cfg = C().gorling, s = this.spr, sc = this.scene;
+      this.state = 'scream'; this.t = 0.5; this.lastAtk = 'scream';
+      W.sfx('scream'); sc.cameras.main.shake(220, 0.004);
+      // one straight blast along the ground in the direction he faces — jump over it
+      const wa = this.art && sc.textures.exists('gb_wave');   // v0.2.34: glowing gold soundwave (additive, no background)
+      const g = wa ? sc.add.sprite(s.x + this.facing * 18, s.y - 24, 'gb_wave', 0).setDepth(17).setScale(0.95).setBlendMode(Phaser.BlendModes.ADD).setFlipX(this.facing > 0)
+                   : sc.add.image(s.x + this.facing * 18, s.y, 'scream_wave').setOrigin(0.5, 1).setDepth(17).setFlipX(this.facing < 0);
+      // v0.2.35: a warm light travels with the soundwave and it sheds gold sparkles
+      const light = wa ? sc.add.image(g.x, g.y, 'glow').setTint(0xffcf6a).setAlpha(0.45).setScale(2.2, 2.8).setBlendMode(Phaser.BlendModes.ADD).setDepth(16) : null;
+      const sparks = wa && sc.textures.exists('ember_spark') ? sc.add.particles(0, 0, 'ember_spark', {
+        follow: g, x: { min: -6, max: 6 }, y: { min: -24, max: 24 }, lifespan: { min: 250, max: 650 },
+        speedX: { min: -30, max: 30 }, speedY: { min: -25, max: 25 }, scale: { start: 0.32, end: 0 }, alpha: { start: 0.9, end: 0 },
+        tint: [0xfff2b8, 0xffd96a, 0xffb43a], blendMode: 'ADD', frequency: 28
+      }).setDepth(17) : null;
+      this.waves.push({ x: s.x + this.facing * 18, y: s.y, dir: this.facing, dist: 0, g, art: wa, light, sparks });
+      const n = cfg.drops[this.phase - 1];
+      for (let i = 0; i < n; i++) {
+        sc.time.delayedCall(250 + i * 200, () => {
+          const x = U.clamp(p.body.center.x + rand(-70, 70), 24, sc.rd.pxW - 24);
+          W.dropAt(sc, x, p.body.top - 4);
+        });
+      }
+    }
+    /** v0.2.34: the gold claw-scratch flash in front of him as he lunges (additive glow, black keyed out). */
+    clawFx() {
+      const sc = this.scene, s = this.spr;
+      if (!sc.textures.exists('gb_clawfx')) return;
+      const fx = this.cfx = sc.add.sprite(s.x + this.facing * 19, s.y - 13, 'gb_clawfx', 0)
+        .setBlendMode(Phaser.BlendModes.ADD).setDepth(18).setScale(0.7).setAngle(this.facing * 22).setFlipX(this.facing < 0);
+      let i = 0;
+      const ev = sc.time.addEvent({ delay: 55, repeat: 5, callback: () => { i++; if (i < 6 && fx.active) fx.setFrame(i); } });
+      sc.tweens.add({ targets: fx, alpha: 0, delay: 260, duration: 140, onComplete: () => { ev.remove(); fx.destroy(); } });
+    }
+    hurtPlayer(p) {
+      if (p.iframe > 0 || G.adminFlags.god) return;
+      const before = p.iframe;
+      p.hurt(this.spr.x);
+      if (p.iframe > before) W.steal(this.scene, this, C().gorling.steal);
+    }
+    hit(dmg) { this.takeDamage(dmg || 1); }
+    stomp() { G.Audio.play('stomp'); this.takeDamage(1); }
+    slammed() { this.takeDamage(2); }
+    die() { this.takeDamage(2); }      // a Gauntlet Slam landing on him
+    takeDamage(n) {
+      if (!this.fighting || this.inv > 0) return;
+      const s = this.spr;
+      this.inv = 0.15; this.hp -= n;
+      s.setTintFill(0xffffff); this.flashT = 0.08;
+      W.sfx('bossHit');
+      this.scene.burst('gold', s.x, s.y - 14, 8);
+      W.bossBar(true, this.hp / this.maxHp);
+      if (this.hp <= 0) { this.yieldFight(); return; }
+      if (this.phase === 1 && this.hp <= this.maxHp / 2) {
+        this.phase = 2;
+        G.UI.toast('Gorling: "Ours! Precious, precious — OURS!"', 2000);
+        if (this.state !== 'leap') this.startScream();
+        return;
+      }
+      if ((this.state === 'idle' || this.state === 'recover') && Math.random() < 0.35) this.flee(this.scene.player);
+    }
+    yieldFight() {
+      const s = this.spr, sc = this.scene;
+      this.fighting = false; this.alive = false; this.clawRect = null;
+      this.waves.forEach(killWave); this.waves = [];
+      if (this.state === 'leap') { s.setPosition(this.l1.x, this.l1.y); }
+      this.state = 'yield'; s.clearTint();
+      W.bossBar(false);
+      W.sfx('yield');
+      sc.cameras.main.shake(250, 0.005);
+      W.stopDroppers(sc);
+      (sc.enemies || []).forEach((e) => { if (e.critter && e.alive) e.die(0); });   // his critters scatter when he gives up
+      W.onBossDefeated(sc, this);
+    }
+  }
+
+  /** Where can Gorling run along the ledge he is standing on? */
+  function ledgeExtent(scene, x, y) {
+    let a = x, b = x;
+    while (a > 16 && scene.solidPx(a - 4, y + 2) && !scene.solidPx(a - 4, y - 8, true)) a -= 4;
+    while (b < scene.rd.pxW - 16 && scene.solidPx(b + 4, y + 2) && !scene.solidPx(b + 4, y - 8, true)) b += 4;
+    return [Math.min(x, a + 14), Math.max(x, b - 14)];
+  }
+
+  W.steal = function (scene, g, n) {
+    const st = G.state, take = Math.min(n, st.shards);
+    if (take <= 0) { G.UI.toast('Gorling paws at your pockets… empty!', 1400); return; }
+    st.shards -= take;
+    G.UI.updateHUD();
+    W.sfx('steal');
+    G.UI.toast('Gorling snatched ' + take + ' Wonder Fragments!', 1600);
+    const p = scene.player;
+    for (let i = 0; i < Math.min(take, 8); i++) {
+      const sh = scene.add.image(p.body.center.x, p.body.center.y, 'shard').setDepth(31);
+      if (scene.textures.exists('shard_art')) sh.setTexture('shard_art').setScale(0.2);
+      scene.tweens.add({
+        targets: sh, x: g.spr.x + rand(-6, 6), y: g.spr.y - 18 + rand(-6, 6), duration: 420 + i * 50, ease: 'Quad.in',
+        onComplete: () => sh.destroy()
+      });
+    }
+  };
+
+  W.onBossDefeated = function (scene, g) {
+    const st = G.state, lines = [
+      'Gorling: "Stop, stop! Precious little sword-cat… we yields, yes, we yields!"',
+      'Gorling: "We were born when the Sun Disk rejected us."',
+      'Gorling: "We knows the way through the vault. Bring the Wonder Fragments, and Gorling guides you."'
+    ];
+    lines.forEach((l, i) => scene.time.delayedCall(800 + i * 3000, () => { if (scene.rd.key === 'hollow') G.UI.toast(l, 2800); }));
+    scene.time.delayedCall(800 + lines.length * 3000, () => {
+      if (!scene.sys.isActive() || scene.rd.room.boss !== 'gorling') return;
+      st.gorlingFreed = true;
+      removeBars(scene, '5');
+      G.Save.write(JSON.parse(JSON.stringify(Object.assign({}, st, { room: st.spawnRoom }))), G.session.admin);
+      G.UI.toast('Gorling joins you — he waits by the way forward', 2600);
+      W.sfx('gate');
+      const door = scene.doorById(scene.rd.room.guide);
+      if (door) {
+        const side = door.tx < scene.rd.w / 2 ? 1 : -1;
+        g.leapTo({ x: door.x + side * 30, y: door.y }, 'guide');
+      } else g.state = 'guide';
+    });
+  };
+
+  /** Gorling as a companion: sits by the right door in every room. */
+  class GorlingGuide {
+    constructor(scene, door) {
+      const side = door.tx < scene.rd.w / 2 ? 1 : -1;
+      this.scene = scene; this.talked = false;
+      this.art = scene.textures.exists('gb_follow');   // v0.2.34: the 'follow me' pose (art faces left)
+      this.spr = scene.add.image(door.x + side * 30, door.y, this.art ? 'gb_follow' : 'gorling_sit').setOrigin(0.5, this.art ? GB_OY : 1)
+        .setScale(this.art ? 0.4 : 1).setDepth(13).setFlipX(this.art ? side > 0 : side < 0);
+      if (this.art) this.spr.y = floorBelow(scene, this.spr.x, door.y);
+      this.glow = scene.add.image(this.spr.x, door.y - 14, 'glow').setTint(C().colors.gold).setAlpha(0.18).setScale(2.2)
+        .setBlendMode(Phaser.BlendModes.ADD).setDepth(12);
+      scene.tweens.add({ targets: this.spr, scaleY: this.art ? 0.412 : 1.03, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    }
+    update(dt, p) {
+      const dx = p.body.center.x - this.spr.x;
+      this.spr.setFlipX(this.art ? dx > 0 : dx < 0);
+      if (!this.talked && Math.abs(dx) < 70 && Math.abs(p.body.bottom - this.spr.y) < 40) {
+        this.talked = true;
+        const lines = ['Gorling: "This way, yes, this way!"', 'Gorling: "Shiny shards ahead… for us. For YOU, we means."',
+          'Gorling: "Hurry, hurry, precious!"', 'Gorling: "Gorling knows. Gorling always knows the way."'];
+        G.UI.toast(lines[randInt(0, lines.length - 1)], 1900);
+      }
+    }
+  }
+
+  /* ------------------------------------------------------------------
+     UPDATE — called every frame from PlayScene.update (after the player moves)
+     ------------------------------------------------------------------ */
+  W.update = function (scene, dt) {
+    if (!scene.wv || scene.wv.rd !== scene.rd) return;
+    const w = scene.wv, st = G.state, p = scene.player, b = p.body, cfg = C(), alive = p.state !== 'dead' && !scene.transitioning;
+
+    // floating Wondercasts bob gently (ground ones stay still)
+    const now = scene.time.now / 1000;
+    Object.keys(w.floatCasts).forEach((k) => {
+      const f = w.floatCasts[k]; if (f.still) return;
+      const y = f.base + Math.sin(now * 2 + f.ph) * 1.5;
+      f.spr.y = y;
+      if (w.glows[k]) w.glows[k].y = y;
+    });
+
+    // mana slowly refills
+    if (W.regenWait > 0) W.regenWait -= dt;
+    else if (st.mana < cfg.mana.max) { st.mana = Math.min(cfg.mana.max, st.mana + cfg.mana.regenPerSec * dt); W.drawMana(); }
+
+    // head-bump a Wondercast from below (Mario style)
+    if (p.grounded) w.bumpLock = false;
+    if (alive && b.blocked.up && !w.bumpLock) {
+      w.bumpLock = true;
+      const xs = [b.center.x, b.left + 2, b.right - 2];
+      for (const x of xs) {
+        const t = scene.tileAtPx(x, b.top - 3);
+        if (t && t.index === G.TILE.CAST) { breakCast(scene, t); scene.cameras.main.shake(60, 0.002); break; }
+      }
+    }
+
+    // crumbling shells: stand on one and it gives way
+    if (alive && p.grounded) {
+      [b.left + 1, b.center.x, b.right - 1].forEach((x) => {
+        const t = scene.tileAtPx(x, b.bottom + 1);
+        if (t && t.index === G.TILE.CRUMBLE) {
+          const k = t.x + ',' + t.y;
+          if (!w.crumble[k]) { w.crumble[k] = { tx: t.x, ty: t.y, state: 'shake', t: cfg.hazards.crumbleDelay }; scene.burst('dust', t.pixelX + 8, t.pixelY, 2); }
+        }
+      });
+    }
+    Object.keys(w.crumble).forEach((k) => {
+      const c = w.crumble[k];
+      c.t -= dt;
+      if (c.state === 'shake') {
+        const tile = scene.layer.getTileAt(c.tx, c.ty);
+        if (tile) tile.setAlpha(Math.floor(c.t * 30) % 2 ? 0.55 : 1);
+        if (c.t <= 0) {
+          scene.layer.removeTileAt(c.tx, c.ty, true, true);
+          scene.burst('stone', c.tx * 16 + 8, c.ty * 16 + 8, 6); W.sfx('crumble');
+          c.state = 'gone'; c.t = cfg.hazards.crumbleRespawn;
+        }
+      } else if (c.t <= 0 && !hit(R(c.tx * 16, c.ty * 16, 16, 16), p.hitRect())) {
+        const tile = scene.layer.putTileAt(G.TILE.CRUMBLE, c.tx, c.ty);
+        if (tile) { tile.setAlpha(0); scene.tweens.add({ targets: tile, alpha: 1, duration: 300 }); }
+        delete w.crumble[k];
+      }
+    });
+
+    // moving slabs (velocity-driven so riders are carried)
+    for (const m of w.movers) {
+      const sp = m.speed || cfg.hazards.moverSpeed; // v0.2.64: a slab can have its own speed (the Root Cellars lift)
+      m.t += dt * sp;
+      const f = 0.5 - 0.5 * Math.cos(m.t);
+      const tx = m.ax + m.dx * f, ty = m.ay + m.dy * f;
+      // smooth velocity straight from the motion curve, plus a gentle pull back onto the path
+      // (setting velocity = distance / frame-time made the slab overshoot and shake)
+      const d = 0.5 * Math.sin(m.t) * sp;
+      m.img.body.setVelocity(m.dx * d + (tx - m.img.x) * 2, m.dy * d + (ty - m.img.y) * 2);
+    }
+
+    // root thorns
+    // Remember the last safe footing that is NOT on or right next to thorns
+    if (alive && p.grounded && p.state === 'normal' && scene.solidPx(b.left, b.bottom + 2) && scene.solidPx(b.right - 1, b.bottom + 2)) {
+      const near = w.thorns.some((th) => b.right > th.rect.x - 24 && b.left < th.rect.right + 24 && Math.abs(b.bottom - th.rect.bottom) < 20);
+      if (!near && !scene.inWater(p.hitRect())) w.safe = { x: b.center.x, y: b.bottom };
+    }
+    // Touching thorns = fall-out: lose a heart and pop back on the last safe ledge before them
+    if (alive && p.iframe <= 0) for (const th of w.thorns) if (hit(th.rect, p.hitRect())) {
+      if (w.safe) p.lastSafe = { x: w.safe.x, y: w.safe.y };
+      scene.burst('stone', b.center.x, b.bottom, 8);
+      scene.hazardRespawn();
+      break;
+    }
+
+    for (const d of w.droppers) d.update(dt, p);
+    w.droppers = w.droppers.filter((d) => !d.dead);
+    for (const l of w.loot) l.update(dt, p);
+    w.loot = w.loot.filter((l) => l.alive);
+    for (const bo of w.bolts) bo.update(dt, p);
+    w.bolts = w.bolts.filter((bo) => bo.alive);
+    if (w.guide) w.guide.update(dt, p);
+    if (w.boss && !w.boss.fighting && w.boss.state === 'guide' && !w.guideTalked) {
+      const dx = Math.abs(p.body.center.x - w.boss.spr.x);
+      if (dx < 70 && Math.abs(p.body.bottom - w.boss.spr.y) < 40) { w.guideTalked = true; G.UI.toast('Gorling: "Through here, precious. Gorling will be waiting."', 2000); }
+    }
+
+  };
+})();
+</script>

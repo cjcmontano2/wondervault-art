@@ -1,0 +1,81 @@
+<style>
+  /* Stick.html: the round move stick for phones (Cyrus's art). --d = its size. */
+  #stickZone { display: none; position: absolute; left: 0; bottom: 0; width: 44vw; height: 64vh; pointer-events: auto; touch-action: none; }
+  #stick { --d: clamp(104px, 29vh, 170px); display: none; position: absolute; width: var(--d); height: var(--d); pointer-events: none; opacity: .8; transition: opacity .2s, transform .15s;
+    left: calc(max(17vw, var(--d) * .72 + env(safe-area-inset-left)) - var(--d) / 2); bottom: calc(max(27vh, var(--d) * .72) - var(--d) / 2); }
+  body.ui-land #stickZone, body.ui-portrait #stickZone, body.ui-land #stick, body.ui-portrait #stick { display: block; }
+  /* upright: in the place of the four arrows of his portrait design */
+  body.ui-portrait #stickZone { left: calc(var(--x) + 10 * var(--s)); top: calc(var(--y) + 1390 * var(--s)); bottom: auto; width: calc(620 * var(--s)); height: calc(620 * var(--s)); }
+  body.ui-portrait #stick { --d: calc(400 * var(--s)); left: calc(var(--x) + 128 * var(--s)); top: calc(var(--y) + 1462 * var(--s)); bottom: auto; }
+  /* the old arrows are gone; only the chase keeps one button (duck), because a single tap is faster than a stick */
+  body.ui-land:not(.pro-chase) #touch .pad-left, body.ui-portrait:not(.pro-chase) #touch .pad-left, body.pro-chase #stick, body.pro-chase #stickZone { display: none !important; }
+  #stick.on { opacity: 1; transition: opacity .1s; }
+  #stick > * { position: absolute; background: center / 100% 100% no-repeat; }
+  #stick .base { inset: 0; }
+  /* light: only while a thumb is on the stick (.on), and the arc with its glow only while pushing (.push) */
+  #stick .halo { inset: 0; border-radius: 50%; opacity: 0; transition: opacity .25s; box-shadow: 0 0 calc(var(--d) * .07) rgba(125,180,255,.3), inset 0 0 calc(var(--d) * .05) rgba(140,195,255,.4); }
+  #stick .glow { inset: -25%; opacity: 0; transition: opacity .22s; }
+  #stick .arc { left: 47.17%; top: 2.76%; width: 50.67%; height: 55.29%; transform-origin: 5.59% 85.44%; opacity: 0; transition: opacity .18s; }
+  #stick.on .halo { opacity: 1; transition: opacity .08s; }
+  #stick.push .arc, #stick.push .glow { opacity: 1; transition: opacity .06s; }
+  #stick .knob { width: 38.7%; height: 38.7%; left: 30.65%; top: 30.65%; transition: transform .14s ease-out; }
+  #stick .knob::after { content: ''; position: absolute; inset: 1.5%; border-radius: 50%; opacity: 0; transition: opacity .25s;
+    box-shadow: 0 0 calc(var(--d) * .06) rgba(130,190,255,.85), calc(var(--d) * .02) calc(var(--d) * .03) calc(var(--d) * .1) rgba(40,90,220,.75), inset calc(var(--d) * -.02) calc(var(--d) * -.025) calc(var(--d) * .06) rgba(190,235,255,.75); }
+  #stick.on .knob::after { opacity: 1; transition: opacity .08s; }
+  #stick.on .knob { transition: none; }
+  #stick.teach { animation: stickTeach .9s ease-in-out infinite; } /* tutorial hint: it breathes, without a glow */
+  @keyframes stickTeach { 0%, 100% { opacity: .5; } 50% { opacity: 1; } }
+</style>
+<script>
+/* Stick.html
+   v0.9.9 Cyrus's new design: dark ring, glass orb with a star, thick arc with a star. It lights up only while it is being used.
+   v0.9.4 A round move stick instead of the arrow buttons on phones. The glowing arc turns to where the thumb pushes.
+   Load it after UI.html. It presses the same left / right / down (and, upright, jump) as the arrows did, so the game itself did not change. */
+(function () {
+  const G = window.GAME, touch = document.getElementById('touch');
+  const S = G.CONFIG.stick = {
+    dead: 0.26, // SAFE: how far to push before Cymon moves (0 = at once, 0.5 = half way)
+    reach: 0.75, // SAFE: how far the thumb slides for a full push (1 = to the edge of the big circle)
+    travel: 0.5, // SAFE: how far the orb itself moves (0.5 = it stops just before the arc, so the star stays visible)
+    side: 0.4, down: 0.8, up: 0.6 // how clearly the thumb must point sideways, down or up (0 to 1)
+  };
+  const ART = { base: WV.url('images/stick/base.webp'), knob: WV.url('images/stick/knob.webp'), arc: WV.url('images/stick/arc.webp'), glow: WV.url('images/stick/glow.webp'), duck: WV.url('images/stick/duck.webp') };
+  const zone = document.createElement('div'), st = document.createElement('div'); zone.id = 'stickZone'; st.id = 'stick';
+  const part = {}; ['halo', 'base', 'glow', 'arc', 'knob'].forEach((n) => { const e = part[n] = document.createElement('div'); e.className = n; st.appendChild(e); });
+  ['base', 'glow', 'arc', 'knob'].forEach((n) => { part[n].style.backgroundImage = 'url(' + ART[n] + ')'; });
+  touch.insertBefore(st, touch.firstChild); touch.insertBefore(zone, touch.firstChild);
+  document.head.insertAdjacentHTML('beforeend', '<style>body.pro-chase #touch .pad-left [data-k="down"] { background-image: url(' + ART.duck + '); }</style>');
+  const upright = () => document.body.classList.contains('ui-portrait');
+  const held = {}, NOTCH = 41.6; // the star on the arc points 41.6 degrees up from the right
+  const press = (list) => ['left', 'right', 'down', 'jump'].forEach((k) => { const want = list.includes(k); if (want !== !!held[k]) { held[k] = want; G.Input.setTouch(k, want); } });
+  let id = null, cx = 0, cy = 0, R = 50, pushing = false;
+  function aim(e) {
+    const dx = e.clientX - cx, dy = e.clientY - cy, far = Math.hypot(dx, dy) || 1, max = R * S.reach, m = Math.min(1, far / max), ux = dx / far, uy = dy / far;
+    part.knob.style.transform = 'translate(' + (ux * m * R * S.travel).toFixed(1) + 'px,' + (uy * m * R * S.travel).toFixed(1) + 'px)';
+    pushing = m > (pushing ? S.dead * 0.75 : S.dead); st.classList.toggle('push', pushing);
+    if (!pushing) { press([]); return; }
+    const a = Math.atan2(dy, dx) * 180 / Math.PI, out = [];
+    part.arc.style.transform = part.glow.style.transform = 'rotate(' + (a + NOTCH).toFixed(1) + 'deg)';
+    if (ux < -S.side) out.push('left'); if (ux > S.side) out.push('right'); if (uy > S.down) out.push('down'); if (uy < -S.up && upright()) out.push('jump');
+    press(out);
+  }
+  function end(e) {
+    if (e && e.pointerId !== id) return;
+    id = null; pushing = false; press([]); st.classList.remove('on', 'push'); part.knob.style.transform = ''; st.style.transform = '';
+  }
+  zone.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); if (id !== null) return; G.Audio.unlock(); id = e.pointerId; try { zone.setPointerCapture(id); } catch (x) { /* fine without */ }
+    st.style.transform = ''; st.classList.remove('teach'); const b = st.getBoundingClientRect(), z = zone.getBoundingClientRect(); R = st.offsetWidth / 2; cx = st.offsetLeft + R + z.left - zone.offsetLeft; cy = st.offsetTop + R + z.top - zone.offsetTop;
+    if (Math.hypot(e.clientX - cx, e.clientY - cy) > R * 1.15) { // thumb landed beside it: the stick comes to the thumb
+      const nx = Math.max(z.left + R * 1.1, Math.min(z.right - R * 0.6, e.clientX)), ny = Math.max(z.top + R * 0.6, Math.min(z.bottom - R * 1.1, e.clientY));
+      st.style.transform = 'translate(' + (nx - cx).toFixed(1) + 'px,' + (ny - cy).toFixed(1) + 'px)'; cx = nx; cy = ny;
+    }
+    st.classList.add('on'); aim(e);
+  });
+  zone.addEventListener('pointermove', (e) => { if (e.pointerId === id) aim(e); });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((n) => zone.addEventListener(n, end));
+  window.addEventListener('blur', () => { if (id !== null) end(); });
+  /** Makes the stick breathe in the tutorial when it is the thing to use. sel = the buttons the lesson is about. */
+  G.Stick = { teach: (sel) => st.classList.toggle('teach', !!sel && (/"left"|"right"/.test(sel) || (upright() && /"jump"/.test(sel)))) };
+})();
+</script>

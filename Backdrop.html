@@ -1,0 +1,620 @@
+<script>
+/* =====================================================================
+   Backdrop.html — painted background + soft light shafts (v0.2.13).
+   • Every stage except the boss den gets the misty forest-ruins painting,
+     scrolling slowly behind the level (parallax).
+   • Light shafts (the holes in the ceiling) are now soft, glowing beams with
+     drifting dust motes instead of flat blocky shapes. The boss den gets them too.
+   Loaded after Voice.html and before Game.html.
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+  const C = () => G.CONFIG;
+  const DATA = WV.url('images/backdrop/cave.webp');
+
+  const B = G.Backdrop = { img: null };
+  // decode the painting straight away so it is ready before the first stage starts
+  (function () { const img = WV.image(); img.onload = () => { B.img = img; }; img.src = DATA; })();
+
+  /** Soft textures for light, made once on a canvas (smooth, no pixels). */
+  function makeLightTextures(scene) {
+    const tex = scene.textures;
+    const canvasTex = (key, w, h, draw) => {
+      if (tex.exists(key)) return;
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      draw(cv.getContext('2d'), w, h);
+      tex.addCanvas(key, cv);
+    };
+    // the beam: wide at the bottom, narrow at the top, brightest in the middle, fading downwards
+    canvasTex('wv_beam', 256, 512, (ctx, w, h) => {
+      ctx.filter = 'blur(10px)';
+      const draw = (topW, botW, alpha) => {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, 'rgba(255,236,180,' + alpha + ')');
+        g.addColorStop(0.45, 'rgba(255,228,160,' + alpha * 0.55 + ')');
+        g.addColorStop(1, 'rgba(255,220,150,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(w / 2 - topW / 2, 8); ctx.lineTo(w / 2 + topW / 2, 8);
+        ctx.lineTo(w / 2 + botW / 2, h); ctx.lineTo(w / 2 - botW / 2, h); ctx.closePath(); ctx.fill();
+      };
+      draw(110, 236, 0.22);        // outer haze
+      draw(80, 170, 0.28);         // body of the beam
+      draw(44, 96, 0.30);          // bright core
+      // a few thin rays for a "god ray" feel
+      ctx.filter = 'blur(4px)';
+      [[-30, -70], [-8, -22], [14, 30], [32, 76]].forEach(([t, b], i) => {
+        const g = ctx.createLinearGradient(0, 0, 0, h);
+        g.addColorStop(0, 'rgba(255,240,200,' + (0.22 - i * 0.02) + ')'); g.addColorStop(0.8, 'rgba(255,240,200,0)');
+        ctx.fillStyle = g; ctx.beginPath();
+        ctx.moveTo(w / 2 + t - 4, 8); ctx.lineTo(w / 2 + t + 4, 8); ctx.lineTo(w / 2 + b + 9, h); ctx.lineTo(w / 2 + b - 9, h);
+        ctx.closePath(); ctx.fill();
+      });
+    });
+    // round soft glow (hole in the ceiling, pool of light on the floor)
+    canvasTex('wv_softglow', 128, 128, (ctx, w) => {
+      const g = ctx.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+      g.addColorStop(0, 'rgba(255,244,210,1)'); g.addColorStop(0.25, 'rgba(255,232,170,0.55)');
+      g.addColorStop(0.6, 'rgba(255,220,150,0.15)'); g.addColorStop(1, 'rgba(255,220,150,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, w);
+    });
+    // dust mote: tiny round soft dot
+    canvasTex('wv_mote', 16, 16, (ctx, w) => {
+      const g = ctx.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,0.5)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, w, w);
+    });
+  }
+
+  /** The painting, sized to fill the view and gently scrolling with the camera. */
+  function addPainting(scene) {
+    const cfg = C(), bd = cfg.backdrop, rd = scene.rd, v = cfg.view;
+    if (!B.img) return;
+    if (!scene.textures.exists('wv_backdrop')) scene.textures.addImage('wv_backdrop', B.img);
+    let h = v.height * bd.overscan, w = h * B.img.width / B.img.height;
+    if (w < v.width * 1.1) { w = v.width * 1.1; h = w * B.img.height / B.img.width; }   // v0.2.38: always cover a wide screen
+    const spr = scene.add.image(0, 0, 'wv_backdrop').setOrigin(0, 0).setDisplaySize(w, h)
+      .setScrollFactor(0).setDepth(-40).setTint(bd.tint);
+    // how far the painting may slide across the whole room (small = far away)
+    const travelX = Math.min(w - v.width, Math.max(0, rd.pxW - v.width) * bd.parallax);
+    const travelY = Math.min(h - v.height, Math.max(0, rd.pxH - v.height) * bd.parallax);
+    const padX = (w - v.width - travelX) / 2, padY = (h - v.height - travelY) / 2;
+    const cam = scene.cameras.main;
+    // a scroll-factor-0 object sits in screen space; with the camera zoom the view starts here:
+    const ox = v.width * (v.zoom - 1) / 2, oy = v.height * (v.zoom - 1) / 2;
+    const place = () => {
+      const tx = rd.pxW > v.width ? Phaser.Math.Clamp(cam.worldView.x / (rd.pxW - v.width), 0, 1) : 0.5;
+      const ty = rd.pxH > v.height ? Phaser.Math.Clamp(cam.worldView.y / (rd.pxH - v.height), 0, 1) : 0.5;
+      spr.x = ox - padX - tx * travelX; spr.y = oy - padY - ty * travelY;
+    };
+    place();
+    scene.events.on('update', place);
+    scene.events.once('shutdown', () => scene.events.off('update', place));
+    // a light mist band near the bottom so the floor tiles stand out from the painting
+    const mist = scene.add.graphics().setScrollFactor(0).setDepth(-39);
+    for (let i = 0; i < 12; i++) { mist.fillStyle(0x0b0f10, 0.05 * i / 12 * 3); mist.fillRect(ox, oy + v.height - (12 - i) * 6, v.width, 6); }
+  }
+
+  /** One soft beam of light falling from a hole in the ceiling, tiles a..b. */
+  function addShaft(scene, a, b) {
+    const cfg = C(), T = cfg.tile, rd = scene.rd, L = cfg.backdrop.light;
+    const x0 = a * T, x1 = (b + 1) * T, cx = (x0 + x1) / 2, holeW = x1 - x0;
+    const yTop = T, yBot = Math.min(rd.pxH, rd.pxH - 3 * T);
+    // the beam behind the level, and a fainter copy in front so Cymon walks *through* the light
+    const beam = scene.add.image(cx, yTop, 'wv_beam').setOrigin(0.5, 0).setBlendMode(Phaser.BlendModes.ADD)
+      .setDisplaySize(holeW * 2.0, yBot - yTop).setDepth(-5).setAlpha(L.beam);
+    const front = scene.add.image(cx, yTop, 'wv_beam').setOrigin(0.5, 0).setBlendMode(Phaser.BlendModes.ADD)
+      .setDisplaySize(holeW * 2.0, yBot - yTop).setDepth(26).setAlpha(L.beamFront);
+    scene.tweens.add({ targets: beam, alpha: L.beam * 0.75, duration: 2600, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+    scene.tweens.add({ targets: front, alpha: L.beamFront * 0.6, duration: 3400, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+    // glowing hole in the ceiling (replaces the old flat yellow bar)
+    scene.add.image(cx, yTop + T * 0.5, 'wv_softglow').setBlendMode(Phaser.BlendModes.ADD)
+      .setDisplaySize(holeW * 1.25, T * 2).setAlpha(L.hole).setDepth(6);
+    // dust drifting in the beam
+    scene.add.particles(0, 0, 'wv_mote', {
+      x: { min: x0 - 6, max: x1 + 6 }, y: { min: yTop + T, max: yBot - T }, lifespan: { min: 3500, max: 6000 },
+      speedY: { min: -4, max: 7 }, speedX: { min: -5, max: 5 }, scale: { min: 0.12, max: 0.32 },
+      alpha: { onEmit: () => 0, onUpdate: (p, k, t) => Math.sin(t * Math.PI) * 0.8 }, tint: [0xFFF1C8, 0xFFE2A0],
+      blendMode: 'ADD', frequency: L.dustEvery
+    }).setDepth(-4);
+    (scene.wvShafts = scene.wvShafts || []).push({ cx, holeW, yTop });
+  }
+
+  /** Pool of light where each beam lands (needs the tile map, so it runs after the room is built). */
+  function addFloorPools(scene) {
+    const T = C().tile, L = C().backdrop.light;
+    (scene.wvShafts || []).forEach((s) => {
+      let y = s.yTop + 2 * T;
+      while (y < scene.rd.pxH && !scene.solidPx(s.cx, y)) y += 4;
+      if (y >= scene.rd.pxH) return;
+      const top = Math.floor(y / T) * T;
+      // a small soft patch where the light lands (kept low and narrow so it doesn't read as a bar)
+      scene.add.image(s.cx, top - 1, 'wv_softglow').setBlendMode(Phaser.BlendModes.ADD)
+        .setDisplaySize(s.holeW * 1.2, T * 0.7).setAlpha(L.pool).setDepth(6);
+    });
+  }
+
+  /* ---- hooks ---- */
+  const origTex = G.World.makeTextures;
+  G.World.makeTextures = function (scene) {
+    origTex.apply(this, arguments);
+    makeLightTextures(scene);
+    // replace the Play scene's background painter
+    const play = scene.scene.get('Play'), proto = play && Object.getPrototypeOf(play);
+    if (!proto || proto.drawBackground.wv) return;
+    const orig = proto.drawBackground;
+    proto.drawBackground = function () {
+      const room = this.rd.room, shafts = room.shafts || [];
+      this.wvShafts = [];
+      if (room.boss || !C().backdrop.enabled || !B.img) {
+        room.shafts = [];                  // old dark background, but without the old blocky light
+        try { orig.apply(this, arguments); } finally { room.shafts = shafts; }
+      } else {
+        addPainting(this);
+      }
+      shafts.forEach(([a, b]) => addShaft(this, a, b));
+    };
+    proto.drawBackground.wv = true;
+  };
+
+  const origCreate = G.World.onCreate;
+  G.World.onCreate = function (scene) {
+    origCreate.apply(this, arguments);
+    addFloorPools(scene);
+  };
+})();
+/* v0.2.37 — environment pass: the boss-den painting, brick / soil terrain, see-through water, drifting fog in
+   every room, and a dark foreground silhouette (vines above, ferns and roots below) that slides past as you move. */
+(function () {
+  const G = window.GAME, C = () => G.CONFIG;
+  const ART = { plat: WV.url('images/backdrop/plat.webp'), boss: WV.url('images/backdrop/boss.webp'), sil: WV.url('images/backdrop/silhouette.webp'), brick: WV.url('images/backdrop/brick.jpg'), soil: WV.url('images/backdrop/soil.jpg'), water: WV.url('images/backdrop/water.jpg') };
+  const IMG = {};
+  Object.keys(ART).forEach((k) => { const im = WV.image(); im.onload = () => { IMG[k] = im; }; im.src = ART[k]; });
+  const S = 2;   // terrain and water are painted at 2x and shown at half size
+
+  const view = () => { const v = C().view; return { v, ox: v.width * (v.zoom - 1) / 2, oy: v.height * (v.zoom - 1) / 2 }; };
+
+  /** The boss den's own painting, sized to the view and drifting slowly with the camera. */
+  function paintBoss(scene) {
+    if (!scene.textures.exists('wv_bossbg')) scene.textures.addImage('wv_bossbg', IMG.boss);
+    const { v, ox, oy } = view(), rd = scene.rd, cam = scene.cameras.main;
+    let h = v.height * 1.12, w = h * IMG.boss.width / IMG.boss.height;
+    if (w < v.width * 1.1) { w = v.width * 1.1; h = w * IMG.boss.height / IMG.boss.width; }   // cover a wide screen
+    const spr = scene.add.image(0, 0, 'wv_bossbg').setOrigin(0, 0).setDisplaySize(w, h).setScrollFactor(0).setDepth(-40).setTint(0xdde4df);
+    const travelX = Math.max(0, w - v.width), travelY = Math.max(0, h - v.height);
+    const place = () => {
+      const tx = rd.pxW > v.width ? Phaser.Math.Clamp(cam.worldView.x / (rd.pxW - v.width), 0, 1) : 0.5;
+      const ty = rd.pxH > v.height ? Phaser.Math.Clamp(cam.worldView.y / (rd.pxH - v.height), 0, 1) : 0.5;
+      spr.x = ox - tx * travelX; spr.y = oy - ty * travelY;
+    };
+    place();
+    scene.events.on('update', place);
+    scene.events.once('shutdown', () => scene.events.off('update', place));
+  }
+
+  /** Walls, ceilings and pillars become stone bricks; the ground under a floor becomes packed soil with a mossy lip. */
+  function paintTerrain(scene) {
+    if (!IMG.brick || !IMG.soil || !scene.layer) return;
+    const rd = scene.rd, T = C().tile, t = G.TILE;
+    const cv = document.createElement('canvas'); cv.width = rd.pxW * S; cv.height = rd.pxH * S;
+    const ctx = cv.getContext('2d');
+    const brick = ctx.createPattern(IMG.brick, 'repeat'), soil = ctx.createPattern(IMG.soil, 'repeat');
+    const at = (x, y) => { const tl = scene.layer.getTileAt(x, y); return tl ? tl.index : -1; };
+    const tops = [t.STONE_TOP, t.DRIFT_TOP, t.FRESH_TOP], bodies = [t.STONE, t.DRIFT, t.FRESH];
+    let n = 0;
+    scene.layer.forEachTile((tl) => {
+      const i = tl.index;
+      if (i !== t.STONE && i !== t.STONE_TOP) return;
+      let ground = i === t.STONE_TOP;
+      if (!ground) for (let y = tl.y - 1; y >= 0; y--) { const j = at(tl.x, y); if (tops.indexOf(j) !== -1) { ground = true; break; } if (bodies.indexOf(j) === -1) break; }
+      const X = tl.pixelX * S, Y = tl.pixelY * S, W = T * S;
+      ctx.fillStyle = ground ? soil : brick; ctx.fillRect(X, Y, W, W);
+      if (i === t.STONE_TOP) {   // a mossy stone lip along the walking surface
+        ctx.fillStyle = '#4f4d46'; ctx.fillRect(X, Y, W, 4 * S);
+        ctx.fillStyle = '#3E5540'; ctx.fillRect(X, Y, W, 2 * S);
+        ctx.fillStyle = 'rgba(94,122,82,0.9)'; ctx.fillRect(X + 2 * S, Y, 5 * S, S); ctx.fillRect(X + 10 * S, Y + S, 4 * S, S);
+        ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fillRect(X, Y + 4 * S, W, S);
+      }
+      tl.setAlpha(0); n++;
+    });
+    if (!n) return;
+    ctx.globalCompositeOperation = 'source-atop';          // sink it into the dungeon's gloom
+    ctx.fillStyle = 'rgba(6,10,9,0.3)'; ctx.fillRect(0, 0, cv.width, cv.height);
+    if (scene.textures.exists('wv_terrain')) scene.textures.remove('wv_terrain');
+    scene.textures.addCanvas('wv_terrain', cv);
+    scene.add.image(0, 0, 'wv_terrain').setOrigin(0).setScale(1 / S).setDepth(5.01);
+  }
+
+  /** Water from the painted surface strip: a bright lip on the top row, deeper darker water below, see-through. */
+  function paintWater(scene) {
+    const rd = scene.rd;
+    if (!IMG.water || !rd.water || !rd.water.length) return;
+    const T = C().tile, set = new Set(rd.water.map((w) => w.x + ',' + w.y));
+    const cv = document.createElement('canvas'); cv.width = rd.pxW * S; cv.height = rd.pxH * S;
+    const ctx = cv.getContext('2d'), bw = IMG.water.width;
+    rd.water.forEach((w) => {
+      let d = 0; while (set.has(w.x + ',' + (w.y - (d + 1) * T))) d++;   // how deep this tile is
+      const sy = Math.min(d, 2) * T * S, X = w.x * S, W = T * S;
+      for (let x = X; x < X + W;) { const sx = x % bw, take = Math.min(X + W - x, bw - sx); ctx.drawImage(IMG.water, sx, sy, take, W, x, w.y * S, take, W); x += take; }
+    });
+    if (scene.textures.exists('wv_water')) scene.textures.remove('wv_water');
+    scene.textures.addCanvas('wv_water', cv);
+    scene.add.image(0, 0, 'wv_water').setOrigin(0).setScale(1 / S).setDepth(7).setAlpha(0.72);
+  }
+
+  /** Soft, seamless fog made on a canvas once. */
+  function fogTexture(scene) {
+    if (scene.textures.exists('wv_fog')) return;
+    const w = 512, h = 256, cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+    const ctx = cv.getContext('2d');
+    let seed = 11; const r = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    ctx.filter = 'blur(6px)';
+    for (let i = 0; i < 70; i++) {
+      const x = r() * w, y = h * (0.2 + r() * 0.65), rad = 30 + r() * 70, a = 0.05 + r() * 0.12;
+      [x - w, x, x + w].forEach((cx) => {
+        const g = ctx.createRadialGradient(cx, y, 0, cx, y, rad);
+        g.addColorStop(0, 'rgba(255,255,255,' + a + ')'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g; ctx.fillRect(cx - rad, y - rad, rad * 2, rad * 2);
+      });
+    }
+    scene.textures.addCanvas('wv_fog', cv);
+  }
+  /** Two layers of fog drifting opposite ways: one behind the level, a thin veil in front. */
+  function addFog(scene) {
+    fogTexture(scene);
+    const rd = scene.rd;
+    const back = scene.add.tileSprite(0, 0, rd.pxW, rd.pxH, 'wv_fog').setOrigin(0).setDepth(-3).setAlpha(0.5).setTint(0x9fb8b0).setTileScale(1.6, 1.4);
+    const front = scene.add.tileSprite(0, 0, rd.pxW, rd.pxH, 'wv_fog').setOrigin(0).setDepth(27).setAlpha(0.2).setTint(0xb8cbc4).setTileScale(2.2, 1.8);
+    const tick = (time, dt) => { back.tilePositionX += dt * 0.006; front.tilePositionX -= dt * 0.012; front.tilePositionY = Math.sin(time / 4000) * 6; };
+    scene.events.on('update', tick);
+    scene.events.once('shutdown', () => scene.events.off('update', tick));
+  }
+
+  /** Foreground foliage silhouette, close to the "camera": the whole frame (canopy vines above, ferns and roots
+   *  below) at full screen height, made seamless left-to-right, sliding past faster than the level as you move. */
+  function addSilhouette(scene) {
+    if (!IMG.sil) return;
+    if (!scene.textures.exists('wv_sil')) scene.textures.addImage('wv_sil', IMG.sil);
+    const { v, ox, oy } = view(), k = v.height / IMG.sil.height, cam = scene.cameras.main;
+    const fg = scene.add.tileSprite(ox, oy, v.width, v.height, 'wv_sil').setOrigin(0).setScrollFactor(0).setDepth(40).setTileScale(k).setAlpha(0.9);
+    const tick = () => { fg.tilePositionX = cam.scrollX * 1.4 / k; };
+    tick();
+    scene.events.on('update', tick);
+    scene.events.once('shutdown', () => scene.events.off('update', tick));
+  }
+
+  /* v0.2.39 — platforms: one-way ledges become runs of the floating mossy slabs (with hanging roots) from the
+     platform sheets; moving slabs wear a small floating slab. Collision is unchanged (the tiles / slab bodies). */
+  const PLAT_FR = {"l1":{"x":0,"y":0,"w":80,"h":75,"top":3},"l2":{"x":84,"y":0,"w":138,"h":83,"top":4},"l3":{"x":226,"y":0,"w":136,"h":71,"top":4},"l4":{"x":366,"y":0,"w":163,"h":64,"top":5},"l5":{"x":533,"y":0,"w":89,"h":63,"top":4},"l6":{"x":626,"y":0,"w":110,"h":56,"top":3},"mv":{"x":740,"y":0,"w":50,"h":43,"top":2}};   // frames in the atlas (stored at 2x); top = rows above the walking surface
+  function platTex(scene) {
+    if (scene.textures.exists('wv_plat')) return true;
+    if (!IMG.plat) return false;
+    const tx = scene.textures.addImage('wv_plat', IMG.plat);
+    Object.keys(PLAT_FR).forEach((k) => { const f = PLAT_FR[k]; tx.add(k, 0, f.x, f.y, f.w, f.h); });
+    return true;
+  }
+  function paintLedges(scene) {
+    if (!scene.layer || !platTex(scene)) return;
+    const t = G.TILE, T = C().tile, keys = ['l1', 'l2', 'l3', 'l4', 'l5', 'l6'];
+    let seed = 7 + (scene.rd.key || '').length; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    const runs = [];
+    scene.layer.forEachTile((tl) => {
+      if (tl.index !== t.ONEWAY) return;
+      const last = runs[runs.length - 1];
+      if (last && last.y === tl.y && last.x1 === tl.x - 1) last.x1 = tl.x; else runs.push({ y: tl.y, x0: tl.x, x1: tl.x });
+      tl.setAlpha(0);
+    });
+    runs.forEach((r) => {
+      const L = (r.x1 - r.x0 + 1) * T, top = r.y * T, pick = [];
+      let sum = 0;
+      while (L - sum > 12 || !pick.length) {     // fill the ledge with slabs, choosing ones that fit what is left
+        const rem = L - sum;
+        const opts = keys.map((k) => [k, PLAT_FR[k].w / 2]).sort((a, b) => Math.abs(a[1] - rem) - Math.abs(b[1] - rem));
+        const c = rem > 90 ? opts[Math.floor(rnd() * opts.length)] : opts[rnd() < 0.7 ? 0 : 1];
+        pick.push(c[0]); sum += c[1];
+      }
+      const fx = L / sum; let x = r.x0 * T;
+      pick.forEach((k) => {
+        const f = PLAT_FR[k], w = f.w / 2 * fx;
+        scene.add.image(x - 1, top - f.top / 2, 'wv_plat', k).setOrigin(0, 0).setDisplaySize(w + 2, f.h / 2).setDepth(6).setFlipX(rnd() < 0.5);
+        x += w;
+      });
+    });
+  }
+  function dressMovers(scene) {
+    const w = scene.wv;
+    if (!w || !w.movers || !w.movers.length || !platTex(scene)) return;
+    const f = PLAT_FR.mv;
+    w.movers.forEach((m) => {
+      const k = (m.img.displayWidth + 6) / (f.w / 2);
+      m.img.setAlpha(0);
+      m.deco = scene.add.image(m.img.x, m.img.y, 'wv_plat', 'mv').setOrigin(0.5, 0).setDisplaySize(f.w / 2 * k, f.h / 2 * k).setDepth(6);
+      m.decoTop = f.top / 2 * k;
+    });
+    const sync = () => w.movers.forEach((m) => { if (m.deco) m.deco.setPosition(m.img.x, m.img.y - m.img.displayHeight / 2 - m.decoTop); });
+    sync();
+    scene.events.on('postupdate', sync);
+    scene.events.once('shutdown', () => scene.events.off('postupdate', sync));
+  }
+
+  /* ---- hooks ---- */
+  const origTex = G.World.makeTextures;
+  G.World.makeTextures = function (scene) {
+    origTex.apply(this, arguments);
+    const play = scene.scene.get('Play'), proto = play && Object.getPrototypeOf(play);
+    if (!proto || proto.drawWater.wv2) return;
+    const bg = proto.drawBackground;
+    proto.drawBackground = function () {
+      const before = new Set(this.children.list);
+      bg.apply(this, arguments);
+      if (this.rd.room.boss && IMG.boss) {
+        try {   // keep the light shafts, hide the old flat boss-den background, lay the painting behind
+          this.children.list.forEach((o) => { if (!before.has(o) && !(o.texture && /^wv_/.test(o.texture.key))) o.setVisible(false); });
+          paintBoss(this);
+        } catch (e) { console.warn('boss backdrop failed', e); }
+      }
+    };
+    const dw = proto.drawWater;
+    proto.drawWater = function () {
+      const before = this.children.list.length;
+      dw.apply(this, arguments);
+      if (IMG.water) for (let i = before; i < this.children.list.length; i++) this.children.list[i].setVisible(false);   // painted instead
+    };
+    proto.drawWater.wv2 = true;
+  };
+  const origCreate = G.World.onCreate;
+  G.World.onCreate = function (scene) {
+    origCreate.apply(this, arguments);
+    [paintTerrain, paintWater, paintLedges, dressMovers, addFog, addSilhouette].forEach((f) => { try { f(scene); } catch (e) { console.warn('environment layer failed', e); } });
+  };
+})();
+/* v0.2.57 — Stage 1-1 "The Drifts", revised from Cyrus's new stage-designer update (8000 x 1125 layers).
+   • His land, platform and prop layers are the art, over our own cave background, atmosphere and foliage frame.
+   • The stage is drawn at 2.93 image px per world px (Cymon matches the 180-px player guide) and is 24 rows tall,
+     so the camera stays at the original zoom with his cave space above built in.
+   • Walkable surfaces come from his PLATFORM layer only (traced top edges; thin floating ledges are one-way).
+     Land is solid underneath so you can't sink into the soil; props are scenery you walk past.
+   • Water: our water tiles in his three pools. Wondercasts (breakable blocks), Shellcrawlers (yellow), Emberflies
+     (orange), Nazari ghost-eels (cyan), entrance, exit and checkpoint are placed from his marker layers; two Wonder
+     Fragments wait at the SECRET spot on the high floating ledge. */
+(function () {
+  const G = window.GAME;
+  const DATA = {"rects":[[-16,382,2768,40,0],[0,247,8,25,0],[0,264,247,120,0],[8,247,8,24,0],[16,247,8,25,0],[24,247,8,25,0],[32,247,8,25,0],[40,247,8,25,0],[48,247,8,25,0],[56,247,8,25,0],[64,247,8,25,0],[72,247,8,24,0],[80,247,8,25,0],[88,247,8,25,0],[96,247,8,25,0],[104,247,8,25,0],[112,247,8,25,0],[120,247,8,25,0],[128,247,8,25,0],[136,248,8,23,0],[144,248,8,24,0],[152,248,8,24,0],[160,248,8,24,0],[168,248,8,24,0],[176,247,8,25,0],[184,247,8,25,0],[192,247,8,25,0],[200,248,8,24,0],[208,248,8,24,0],[216,248,8,24,0],[224,248,8,24,0],[227,230,8,3,1],[232,249,8,23,0],[235,230,5,3,1],[240,249,7,22,0],[247,210,11,3,1],[247,253,3,3,1],[255,210,3,3,1],[258,210,8,3,1],[266,210,2,3,1],[282,189,8,3,1],[290,189,8,3,1],[298,189,4,3,1],[302,189,8,22,0],[310,189,8,29,0],[318,189,1,18,0],[319,189,8,3,1],[327,189,5,21,0],[332,188,8,3,1],[340,188,8,3,1],[348,188,3,3,1],[351,188,4,21,0],[355,188,8,3,1],[357,0,8,50,0],[363,188,3,3,1],[365,0,8,60,0],[373,0,8,73,0],[376,210,11,3,1],[381,0,8,76,0],[384,210,3,3,1],[387,210,6,3,1],[389,0,8,79,0],[393,210,4,30,0],[397,0,8,76,0],[397,210,7,3,1],[405,0,8,67,0],[410,210,8,3,1],[413,0,8,71,0],[421,0,4,43,0],[425,0,3,3,1],[432,240,8,3,1],[440,240,8,3,1],[448,240,8,3,1],[456,240,8,3,1],[464,240,8,3,1],[472,241,8,3,1],[480,241,3,3,1],[495,248,3,24,0],[497,296,1,14,0],[498,241,7,31,0],[498,264,241,120,0],[505,233,8,38,0],[513,234,8,36,0],[521,239,8,29,0],[529,247,8,20,0],[537,248,8,23,0],[545,248,8,24,0],[553,249,8,23,0],[561,251,8,21,0],[569,251,8,21,0],[577,250,8,22,0],[585,247,8,26,0],[593,246,8,26,0],[601,247,8,25,0],[609,247,8,25,0],[617,247,8,26,0],[625,247,8,26,0],[633,247,8,27,0],[641,246,8,26,0],[649,243,8,29,0],[657,243,8,29,0],[665,243,8,28,0],[673,243,8,30,0],[681,242,8,31,0],[689,243,8,30,0],[697,244,8,29,0],[705,244,8,29,0],[713,245,8,28,0],[721,246,8,27,0],[729,248,8,24,0],[737,252,3,19,0],[740,252,3,3,1],[749,229,8,37,0],[758,230,8,3,1],[766,230,3,3,1],[769,229,8,38,0],[797,209,8,3,1],[805,208,8,3,1],[813,208,8,3,1],[821,208,8,3,1],[829,208,3,3,1],[851,228,8,37,0],[861,229,8,3,1],[869,229,2,3,1],[871,228,8,38,0],[889,248,8,48,0],[889,249,654,135,0],[897,248,4,48,0],[902,244,8,3,1],[910,244,8,3,1],[918,244,8,3,1],[926,244,8,3,1],[934,244,8,3,1],[942,243,8,3,1],[950,243,8,3,1],[958,244,2,3,1],[964,240,3,21,0],[968,224,6,37,0],[975,207,8,54,0],[983,207,8,54,0],[991,211,8,37,0],[999,212,11,35,0],[1007,211,3,36,0],[1010,207,8,40,0],[1018,203,8,45,0],[1026,203,8,45,0],[1034,203,8,45,0],[1044,187,8,61,0],[1052,187,8,61,0],[1060,187,8,61,0],[1068,187,8,61,0],[1078,169,8,78,0],[1086,169,8,78,0],[1094,170,8,78,0],[1102,170,8,78,0],[1110,170,8,78,0],[1118,169,8,79,0],[1126,169,8,79,0],[1136,223,5,48,0],[1141,229,10,42,0],[1151,235,8,36,0],[1159,236,3,35,0],[1162,242,8,29,0],[1170,242,4,29,0],[1174,247,8,25,0],[1182,129,8,3,1],[1182,247,8,24,0],[1190,129,8,3,1],[1190,247,8,24,0],[1198,129,8,3,1],[1198,246,8,25,0],[1206,130,8,3,1],[1206,247,8,24,0],[1214,130,8,3,1],[1214,248,8,23,0],[1222,129,11,3,1],[1222,248,8,23,0],[1230,129,3,3,1],[1230,248,8,23,0],[1233,123,5,3,1],[1238,123,5,3,1],[1238,248,8,23,0],[1246,248,8,23,0],[1254,250,8,21,0],[1262,247,8,24,0],[1270,246,8,25,0],[1278,247,8,24,0],[1286,247,8,24,0],[1294,247,8,25,0],[1302,247,9,24,0],[1311,246,8,25,0],[1319,246,8,25,0],[1327,246,8,25,0],[1335,246,8,25,0],[1343,246,7,25,0],[1350,247,8,24,0],[1358,246,8,25,0],[1366,247,8,24,0],[1371,165,8,24,0],[1374,247,8,24,0],[1379,164,8,25,0],[1382,247,8,24,0],[1387,164,8,26,0],[1390,247,9,24,0],[1395,164,8,26,0],[1399,246,8,25,0],[1403,165,8,25,0],[1407,246,8,25,0],[1411,165,8,25,0],[1415,246,8,25,0],[1419,167,8,24,0],[1423,246,8,25,0],[1427,167,8,24,0],[1431,246,6,25,0],[1435,169,4,21,0],[1437,246,8,25,0],[1439,172,7,3,1],[1445,246,8,25,0],[1453,246,8,25,0],[1461,247,8,24,0],[1469,247,8,24,0],[1475,173,3,27,0],[1477,247,9,24,0],[1478,167,5,33,0],[1484,157,8,41,0],[1486,246,8,24,0],[1492,158,8,39,0],[1494,246,8,24,0],[1500,169,8,25,0],[1502,246,8,24,0],[1508,173,8,25,0],[1510,246,8,24,0],[1516,173,8,27,0],[1518,246,8,31,0],[1524,174,8,26,0],[1526,246,3,39,0],[1529,246,8,3,1],[1529,262,5,31,0],[1532,176,8,24,0],[1534,257,3,35,0],[1537,246,8,42,0],[1540,176,8,24,0],[1544,282,74,102,0],[1548,174,8,26,0],[1556,171,8,30,0],[1564,171,8,29,0],[1572,172,8,28,0],[1580,172,8,29,0],[1588,173,8,28,0],[1596,172,8,28,0],[1604,173,8,27,0],[1612,168,8,26,0],[1618,254,334,130,0],[1619,268,7,21,0],[1620,167,8,28,0],[1620,250,5,3,1],[1625,242,6,3,1],[1628,167,8,28,0],[1631,235,8,22,0],[1633,281,4,3,1],[1636,165,8,29,0],[1639,235,8,22,0],[1644,165,8,29,0],[1647,234,8,23,0],[1652,164,8,30,0],[1655,234,8,23,0],[1660,164,8,30,0],[1664,240,3,3,1],[1667,238,3,19,0],[1668,165,8,28,0],[1672,250,6,3,1],[1676,165,8,29,0],[1678,244,8,3,1],[1684,166,6,28,0],[1686,244,8,3,1],[1694,249,8,3,1],[1702,249,8,3,1],[1710,249,8,3,1],[1719,236,8,23,0],[1727,235,8,24,0],[1735,235,11,24,0],[1743,239,3,3,1],[1746,239,5,19,0],[1751,241,4,18,0],[1755,239,8,19,0],[1763,235,8,24,0],[1771,235,8,23,0],[1779,235,8,23,0],[1787,235,8,23,0],[1795,235,8,23,0],[1803,235,8,23,0],[1811,235,8,23,0],[1819,231,7,28,0],[1826,224,8,34,0],[1834,226,5,30,0],[1840,237,8,3,1],[1848,237,1,3,1],[1851,238,8,21,0],[1859,239,8,20,0],[1867,241,8,18,0],[1875,239,8,20,0],[1883,236,8,24,0],[1891,236,8,23,0],[1899,237,8,22,0],[1907,237,8,23,0],[1915,237,8,23,0],[1923,237,5,22,0],[1928,244,8,3,1],[1936,245,8,3,1],[1944,245,8,3,1],[1952,245,1,3,1],[1969,228,8,3,1],[1977,228,8,3,1],[1985,228,8,3,1],[1993,228,8,3,1],[2001,228,6,3,1],[2017,219,8,3,1],[2025,219,8,3,1],[2037,252,8,3,1],[2040,254,297,130,0],[2045,250,8,3,1],[2053,250,8,3,1],[2061,250,8,3,1],[2069,250,8,3,1],[2077,250,8,3,1],[2085,250,3,3,1],[2088,249,8,18,0],[2096,249,8,18,0],[2104,249,1,18,0],[2105,250,8,3,1],[2113,250,8,3,1],[2121,250,8,3,1],[2129,250,8,3,1],[2137,250,8,3,1],[2145,250,8,3,1],[2153,251,8,3,1],[2161,251,8,3,1],[2169,251,8,3,1],[2177,251,8,3,1],[2185,251,3,3,1],[2188,242,8,25,0],[2196,234,11,33,0],[2204,233,3,34,0],[2207,228,8,39,0],[2215,227,4,40,0],[2219,224,4,43,0],[2223,228,3,39,0],[2226,251,8,3,1],[2234,251,8,3,1],[2242,251,8,3,1],[2250,251,4,3,1],[2280,228,8,3,1],[2288,228,8,3,1],[2296,228,8,3,1],[2304,228,4,3,1],[2338,210,4,3,1],[2338,210,393,174,0],[2342,209,8,25,0],[2350,209,8,25,0],[2358,209,8,25,0],[2366,209,8,24,0],[2374,209,8,24,0],[2382,209,8,24,0],[2390,209,8,24,0],[2398,209,8,24,0],[2406,209,8,24,0],[2414,209,8,24,0],[2422,209,8,24,0],[2430,209,8,24,0],[2438,209,8,24,0],[2446,209,8,25,0],[2454,209,8,25,0],[2462,209,8,25,0],[2470,209,8,25,0],[2478,209,8,25,0],[2486,209,8,25,0],[2494,209,8,25,0],[2502,209,8,25,0],[2510,209,8,25,0],[2518,209,8,25,0],[2526,209,8,25,0],[2534,209,8,25,0],[2542,209,8,24,0],[2550,209,8,24,0],[2558,209,8,24,0],[2566,209,8,24,0],[2574,209,8,24,0],[2582,209,8,24,0],[2590,209,8,24,0],[2598,209,8,24,0],[2606,209,8,24,0],[2614,209,8,24,0],[2622,209,8,25,0],[2630,209,7,25,0],[2638,202,4,32,0],[2642,192,7,42,0],[2649,183,8,51,0],[2657,183,8,51,0],[2665,183,8,51,0],[2673,183,3,51,0],[2676,209,8,25,0],[2684,209,8,25,0],[2692,209,8,25,0],[2700,209,8,24,0],[2708,209,8,24,0],[2716,209,8,22,0],[2724,210,1,18,0],[2725,210,6,3,1]],"map":["...........................................................................................................................................................................","...........................................................................................................................................................................","...........................................................................................................................................................................","...........................................................................................................................................................................","....1......................................................................................................................................................................",".....................................................................................................W.W...................................................................",".....................................................................b.................W.......WWWW........................................................................","...........................................................................................W...............................................................................","....u...................................................................................W..........................u..............u...................WW...................",".........................W...........................................................W.....................................................................................","....WW..........................WWW.......u.......................................WW...f.f..............................................WW..b..............................","....................s..........b................................................................................................b..........................................","...........................................................................................................................................................................","..............................................................s......................................................................................s.......s..........2..","...........................................................................................................................................................................","........s.............................s.....................................H..s.................xxxx........s.....................s.......................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~..........................................fjmf......................................................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~...........................................oo......................~~~~~............................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~...................................................................~~~~~............................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~...................................................................~~~~~............................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~...................................................................~~~~~............................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~...................................................................~~~~~............................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~...................................................................~~~~~............................................","...............~~~~~~~~~~~~~~~~...............~~~~~~~~~...................................................................~~~~~............................................"],"oy":0,"pools":[[247,252,255,132],[740,263,148,121],[1954,265,85,119]]};
+  const ART = [WV.url('images/backdrop/drifts_1.webp'),WV.url('images/backdrop/drifts_2.webp'),WV.url('images/backdrop/drifts_3.webp'),WV.url('images/backdrop/drifts_4.webp')];
+  const OY = DATA.oy, ART_W = 15360 / 5.625, ART_H = 2160 / 5.625;   // his art in world px, drawn OY px down
+  const IMGS = ART.map((src) => { const im = WV.image(); im.src = src; return im; });
+  // v0.2.59: his light-overlay and fog layers, rebuilt as real light and fog (they were exported on white)
+  const FX = {"rays":WV.url('images/backdrop/drifts_rays.webp'),"clouds":WV.url('images/backdrop/drifts_clouds.webp'),"fog":WV.url('images/backdrop/drifts_fog.webp')};
+  const FXI = {}; Object.keys(FX).forEach((k) => { const im = WV.image(); im.src = FX[k]; FXI[k] = im; });
+  const X = {"bridge":WV.url('images/backdrop/drifts_bridge.webp'),"water":WV.url('images/backdrop/drifts_water.webp'),"bridgeBox":[1544.1938850000001,234.1549525,75.09342500000001,25.2586975]};
+  const XI = {}; ['bridge', 'water'].forEach((k) => { const im = WV.image(); im.src = X[k]; XI[k] = im; });
+  const FLAT = WV.image(); FLAT.src = WV.url('images/backdrop/glimmling_flat.webp');   // v0.2.61: stomped Glimmling (squashed under its helmet)
+  const room = G.ROOMS.drifts;
+  room.map = DATA.map; room.shafts = []; room.stage = 'drifts';
+
+  /** His land + platforms + props, as slices (one 8000-px picture is too wide for some phones). */
+  function paintStage(scene) {
+    const w = ART_W / IMGS.length;
+    IMGS.forEach((im, i) => {
+      const key = 'st11_' + i;
+      if (!scene.textures.exists(key)) { if (!im.complete || !im.naturalWidth) return; scene.textures.addImage(key, im); }
+      scene.add.image(i * w, OY, key).setOrigin(0).setDisplaySize(w + 0.6, ART_H).setDepth(3);   // above the cave, below doors/water/characters
+    });
+    // light from above (additive glow), cloud puffs and ground fog from his overlay layers
+    const fx = (k, depth, blend) => {
+      const key = 'st11_fx_' + k, im = FXI[k];
+      if (!scene.textures.exists(key)) { if (!im.complete || !im.naturalWidth) return null; scene.textures.addImage(key, im); }
+      const o = scene.add.image(0, OY, key).setOrigin(0).setDisplaySize(ART_W, ART_H).setDepth(depth);
+      if (blend) o.setBlendMode(blend);
+      return o;
+    };
+    const fog = fx('fog', 12), clouds = fx('clouds', 12), rays = fx('rays', 12, Phaser.BlendModes.ADD);
+    if (rays) scene.tweens.add({ targets: rays, alpha: { from: 0.75, to: 1 }, duration: 3200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });   // slow shimmer
+    if (fog) scene.tweens.add({ targets: fog, x: 10, duration: 9000, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });                 // gentle drift
+    if (clouds) scene.tweens.add({ targets: clouds, x: -8, alpha: { from: 1, to: 0.8 }, duration: 7000, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    // v0.2.60: his water layer drawn exactly where he painted it (our tile water is hidden here), and the
+    // breakable stone floor over the trench as its own piece so it can disappear when slammed
+    const one = (k, x, y, w, h, depth) => {
+      const key = 'st11_x_' + k, im = XI[k];
+      if (!scene.textures.exists(key)) { if (!im.complete || !im.naturalWidth) return null; scene.textures.addImage(key, im); }
+      return scene.add.image(x, y, key).setOrigin(0).setDisplaySize(w, h).setDepth(depth);
+    };
+    // (his flat water layer is no longer drawn: our translucent water is fitted to his pools in placeThings)
+    const bb = X.bridgeBox; scene.st11Bridge = one('bridge', bb[0], OY + bb[1], bb[2], bb[3], 3);
+  }
+
+  /** Exact floors: invisible static boxes, plus a look-up so "is this solid?" / "what am I standing on?" see them. */
+  function buildFloors(scene) {
+    const T = G.TILE, rd = scene.rd, zones = [], objs = [];
+    const all = DATA.rects.concat([[-16, -300, 16, 900, 0], [rd.pxW, -300, 16, 900, 0]]);   // side walls
+    all.forEach(([x, top, w, h, ow]) => {
+      const z = scene.add.zone(x + w / 2, top + h / 2, w, h);
+      scene.physics.add.existing(z, true);
+      z.ow = !!ow;
+      if (ow) { z.body.checkCollision.down = false; z.body.checkCollision.left = false; z.body.checkCollision.right = false; }
+      objs.push(z); zones.push({ x, top, w, h, ow: !!ow });
+    });
+    const B = 64, buckets = new Map();
+    zones.forEach((r) => {
+      for (let bx = Math.floor(r.x / B); bx <= Math.floor((r.x + r.w) / B); bx++) { if (!buckets.has(bx)) buckets.set(bx, []); buckets.get(bx).push(r); }
+    });
+    const zoneAt = (x, y, exOne) => {
+      const list = buckets.get(Math.floor(x / B)); if (!list) return null;
+      for (const r of list) if (x >= r.x && x < r.x + r.w && y >= r.top && y < r.top + r.h && !(exOne && r.ow)) return r;
+      return null;
+    };
+    const oSolid = scene.solidPx, oTile = scene.tileAtPx;
+    scene.solidPx = function (x, y, ex) { return oSolid.call(this, x, y, ex) || !!zoneAt(x, y, ex); };
+    scene.tileAtPx = function (x, y) {
+      const t = oTile.call(this, x, y); if (t && t.index !== -1 && t.index !== T.EMPTY) return t;
+      const r = zoneAt(x, y, false);
+      return r ? { index: r.ow ? T.ONEWAY : T.STONE, pixelX: r.x, pixelY: r.top, x: Math.floor(x / 16), y: Math.floor(y / 16), stageFloor: true } : t;
+    };
+    scene.events.once('shutdown', () => { delete scene.solidPx; delete scene.tileAtPx; });   // plain tiles again in other rooms
+
+    const STEP = 6;
+    const process = (o, z) => {
+      const b = o.body, zb = z.body;
+      if (z.ow) {   // one-way: only from above, and not while dropping through
+        if (scene.player && o === scene.player.rect && scene.player.dropTimer > 0) return false;
+        return b.velocity.y >= 0 && b.prev.y + b.height <= zb.top + 4;
+      }
+      const lip = b.bottom - zb.top;   // feet sunk into a floor piece by up to 6 px (resting, landing, or a seam between pieces)
+      const stp = (scene.player && o === scene.player.rect) ? STEP : 10;   // v0.2.61: critters step over the painted floor's taller bumps
+      if (lip > 0 && lip <= stp && b.velocity.y >= 0 && b.prev.y + b.height <= zb.top + stp + 1) {
+        b.y -= lip; b.velocity.y = 0; b.blocked.down = true; return false;   // stand on top: seams never act as walls, even mid-dash
+      }
+      return true;
+    };
+    const touch = (o) => { const b = o.body; if (b.touching.down) b.blocked.down = true; if (b.touching.left) b.blocked.left = true; if (b.touching.right) b.blocked.right = true; };
+    if (scene.player) scene.physics.add.collider(scene.player.rect, objs, touch, process);
+    (scene.enemies || []).forEach((e) => {
+      const b = e.spr && e.spr.body;
+      if (b && b.physicsType === Phaser.Physics.Arcade.DYNAMIC_BODY && b.allowGravity !== false) scene.physics.add.collider(e.spr, objs, touch, process);
+    });
+    scene.stageFloors = objs;
+  }
+
+  /** The first floor top at or below (x, y). */
+  const floorAt = (scene, x, y) => { for (let yy = Math.floor(y) - 24; yy < y + 120; yy++) if (scene.solidPx(x, yy)) return yy; return y; };
+
+  function placeThings(scene) {
+    // the entrance is a drop from above and the exit is his painted gilded doorway, so our door arches are hidden here
+    scene.children.list.forEach((o) => { if (o.texture && o.texture.key === 'door') o.setVisible(false); });
+    (scene.doors || []).forEach((d) => {
+      if (d.id === '1') return;
+      d.y = floorAt(scene, d.x, d.y - 8); d.rect = G.rect(d.x - 6, d.y - 30, 12, 30);
+    });
+    const w = scene.wv;
+    if (w && w.posts) Object.keys(w.posts).forEach((id) => {
+      const p = w.posts[id];
+      if (id === '1') { p.spr.setVisible(false); p.glow.setVisible(false); return; }
+      p.spr.y = floorAt(scene, p.spr.x, p.spr.y - 8); p.glow.y = p.spr.y - 16;
+    });
+    (scene.hearths || []).forEach((h) => {
+      const fy = floorAt(scene, h.e.x, h.e.y - 8);
+      h.spr.y = fy; h.glow.y = fy - 8; h.rect = G.rect(h.e.x - 12, fy - 24, 24, 24);
+    });
+    (scene.enemies || []).forEach((e) => {   // ground critters start standing on the painted floor
+      const b = e.spr && e.spr.body;
+      if (!b || b.physicsType !== Phaser.Physics.Arcade.DYNAMIC_BODY || b.allowGravity === false) return;
+      const fy = floorAt(scene, b.center.x, b.bottom - 6), dy = fy - b.bottom;
+      e.spr.y += dy; b.y += dy;
+    });
+    // v0.2.60 — water: hide our tile-snapped water picture (his painted water is shown instead; the hazard stays)
+    scene.children.list.forEach((o) => { if (o.texture && o.texture.key === 'wv_water') o.setVisible(false); });
+    // breakable floor: the cracked-flagstone tiles stay invisible; the painted stones vanish when the slam breaks them
+    const T = G.TILE;
+    if (scene.layer) scene.layer.forEachTile((t) => { if (t.index === T.CRACKED) t.setAlpha(0); });
+    const BRK = [98, 15];
+    const brokenNow = () => { const t = scene.layer && scene.layer.getTileAt(BRK[0], BRK[1], true); return !t || t.index !== T.CRACKED; };
+    if (scene.st11Bridge && brokenNow()) { scene.st11Bridge.setVisible(false); scene.st11BridgeGone = true; }
+    // v0.2.61 — our water (as before: translucent, with its surface), fitted exactly to his painted pools
+    const rdw = scene.rd;
+    const wsrc = scene.textures.exists('wv_water') && scene.textures.get('wv_water').getSourceImage();
+    if (wsrc && rdw.water && rdw.water.length && DATA.pools) {
+      const S2 = wsrc.width / rdw.pxW, TT = 16;
+      const cv = document.createElement('canvas'); cv.width = Math.ceil(rdw.pxW * S2); cv.height = Math.ceil(rdw.pxH * S2);
+      const ctx = cv.getContext('2d');
+      DATA.pools.forEach(([px0, py, pw0]) => {
+        const px = px0 - 8, pw = pw0 + 16;   // v0.2.62: a little wider so its edges tuck under the banks
+        const tiles = rdw.water.filter((t) => t.x + 8 >= px0 && t.x + 8 < px0 + pw0); if (!tiles.length) return;
+        const tx = tiles[0].x, ty = Math.min(...tiles.filter((t) => t.x === tx).map((t) => t.y)), dh = rdw.pxH - ty;
+        for (let x = px; x < px + pw; x += TT) { const ww = Math.min(TT, px + pw - x); ctx.drawImage(wsrc, tx * S2, ty * S2, ww * S2, dh * S2, x * S2, py * S2, ww * S2, dh * S2); }
+      });
+      if (scene.textures.exists('st11_water')) scene.textures.remove('st11_water');
+      scene.textures.addCanvas('st11_water', cv);
+      scene.add.image(0, 0, 'st11_water').setOrigin(0).setScale(1 / S2).setDepth(2).setAlpha(0.72);   // v0.2.62: under the soil and floor art (depth 3), so the banks cover its edges
+      DATA.pools.forEach(([px, py, pw, ph]) => scene.waterRects.push(G.rect(px, py + 5, pw, ph - 5)));   // touching it counts from the painted surface
+    }
+    // v0.2.61 — the pocket's treasure can't be pulled through the floor: it waits until the floor is broken
+    const PK = [1544, 250, 76, 40], inPk = (x, y) => x >= PK[0] && x < PK[0] + PK[2] && y >= PK[1] && y < PK[1] + PK[3];
+    scene.st11Stash = { loot: [], pickups: [] };
+    if (!scene.st11BridgeGone) {
+      const hold = (arr, into) => { if (!arr) return; for (let i = arr.length - 1; i >= 0; i--) { const k = arr[i], s = k.spr || k; if (s && inPk(s.x, s.y)) { into.push(k); arr.splice(i, 1); } } };
+      hold(w && w.loot, scene.st11Stash.loot); hold(scene.pickups, scene.st11Stash.pickups);
+    }
+    // lift anything that starts inside the ground (coming back through the exit used to drop Cymon under the floor)
+    const liftOut = (b, move) => {
+      const cx = b.center.x; if (!scene.solidPx(cx, b.bottom - 2, true)) return;
+      let y = b.bottom - 2; while (y > 0 && scene.solidPx(cx, y, true)) y--;
+      move((y + 1) - b.bottom); b.velocity.y = 0;
+    };
+    const p = scene.player;
+    const movePlayer = (dy) => { p.rect.y += dy; p.rect.body.y += dy; if (p.spr) p.spr.y += dy; };
+    if (p && p.rect && p.rect.body) liftOut(p.rect.body, movePlayer);
+    // v0.2.63 — Glimmling patrols: each one walks back and forth along the stretch of floor it stands on.
+    // The stretch is measured once (it ends at a step taller than 6 px, a drop or water), so bumps, ferns and
+    // stone steps can't make it flicker or get stuck; a spot too small to walk on just has it stand idle.
+    const topAt = (x, yRef) => { for (let y = Math.floor(yRef) - 12; y < yRef + 14; y++) if (scene.solidPx(x, y) && !scene.solidPx(x, y - 1)) return y; return null; };
+    const cfgC = G.CONFIG.enemies.shellcrawler;
+    (scene.enemies || []).forEach((e) => {
+      if (!e.spr || !e.spr.body || !e.spr.texture || e.spr.texture.key !== 'crawler') return;
+      const b = e.spr.body, y0 = topAt(b.center.x, b.bottom); if (y0 == null) return;
+      const walk = (dir) => {
+        let x = Math.round(b.center.x), y = y0;
+        for (let i = 0; i < 600; i++) { const nx = x + dir, ny = topAt(nx, y); if (ny == null || Math.abs(ny - y) > 6 || scene.waterAtPx(nx, ny - 2)) break; x = nx; y = ny; }
+        return x;
+      };
+      const half = b.width / 2 + 2;
+      e.seg = [walk(-1) + half, walk(1) - half];
+      const orig = e.update.bind(e);
+      e.update = function (dt) {
+        if (!this.alive || this.state !== 'patrol') return orig(dt);
+        const s = this.spr, bb = s.body;
+        this.animT += dt;
+        if (this.seg[1] - this.seg[0] < 4) { bb.setVelocityX(0); s.setFrame(Math.floor(this.animT * 2) % 2); return; }   // no room: stand idle
+        const was = this.dir;
+        if (bb.center.x <= this.seg[0]) this.dir = 1; else if (bb.center.x >= this.seg[1]) this.dir = -1;
+        if (this.dir !== was) this.standT = cfgC.standTime || 0.6;          // pause and stand at each end
+        if (this.standT > 0) { this.standT -= dt; bb.setVelocityX(0); s.setFrame(Math.floor(this.animT * 2) % 2); }
+        else { bb.setVelocityX(this.dir * cfgC.speed); s.setFrame(2 + Math.floor(this.animT * 7) % 10); }
+        s.setFlipX(this.dir < 0);
+        if (s.y > this.scene.rd.pxH + 40) this.die(0);
+      };
+    });
+    const tick = () => {
+      if (scene.st11Bridge && !scene.st11BridgeGone && brokenNow()) {   // slammed: the stones drop and fade
+        scene.st11BridgeGone = true;
+        // release the pocket's treasure now that it can be reached
+        const st = scene.st11Stash; if (st) { if (w && w.loot) w.loot.push(...st.loot); if (scene.pickups) scene.pickups.push(...st.pickups); st.loot = []; st.pickups = []; }
+        scene.tweens.add({ targets: scene.st11Bridge, alpha: 0, y: scene.st11Bridge.y + 6, duration: 260, onComplete: () => scene.st11Bridge.setVisible(false) });
+      }
+      // safety: if Cymon is ever inside solid ground, put him back on top of it
+      if (p && p.rect && p.rect.body) { const b = p.rect.body; if (scene.solidPx(b.center.x, b.center.y, true) && scene.solidPx(b.center.x, b.bottom - 2, true)) liftOut(b, movePlayer); }
+      // Shellcrawlers: keep their feet glued to the painted floor (no hovering or jitter on uneven stones)
+      (scene.enemies || []).forEach((e) => {
+        if (!e.alive || e.state !== 'patrol' || !e.spr || !e.spr.body || !e.spr.texture || e.spr.texture.key !== 'crawler') return;
+        const b = e.spr.body; if (b.velocity.y < 0) return;
+        const cx = b.center.x;
+        for (let y = Math.floor(b.bottom) - 6; y <= b.bottom + 5; y++) {
+          if (scene.solidPx(cx, y) && !scene.solidPx(cx, y - 1)) { const dy = y - b.bottom; if (dy) { e.spr.y += dy; b.y += dy; } b.velocity.y = 0; b.blocked.down = true; break; }
+        }
+      });
+    };
+    scene.events.on('postupdate', tick);
+    scene.events.once('shutdown', () => scene.events.off('postupdate', tick));
+  }
+
+  /* ---- hooks ---- */
+  const origTex = G.World.makeTextures;
+  G.World.makeTextures = function (scene) {
+    origTex.apply(this, arguments);
+    const play = scene.scene.get('Play'), proto = play && Object.getPrototypeOf(play);
+    if (!proto || proto.drawBackground.st11) return;
+    const bg = proto.drawBackground;
+    proto.drawBackground = function () {
+      bg.apply(this, arguments);   // our own cave background stays
+      if (this.rd.room.stage) { try { paintStage(this); } catch (e) { console.warn('stage art failed', e); } }
+    };
+    proto.drawBackground.st11 = true;
+  };
+  const origCreate = G.World.onCreate;
+  G.World.onCreate = function (scene) {
+    if (!scene.textures.exists('crawler_flat') && FLAT.complete && FLAT.naturalWidth) scene.textures.addImage('crawler_flat', FLAT);
+    origCreate.apply(this, arguments);
+    if (!scene.rd || !scene.rd.room.stage) return;
+    try { buildFloors(scene); placeThings(scene); } catch (e) { console.warn('stage floors failed', e); }
+  };
+})();
+</script>

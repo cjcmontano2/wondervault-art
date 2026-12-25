@@ -1,0 +1,586 @@
+<script>
+/* =====================================================================
+   StageArt.html — painted terrain for whole stages (v0.2.42).
+   A stage with a painting here uses it instead of the brick / soil tiles:
+     · the painting is drawn just behind the tile layer, sized to the room
+     · stone tiles stay solid (you still stand on them) but are invisible
+     · special tiles (cracked flagstones, one-way ledges) still show on top
+     · "holes" are secret pockets painted as rock: once the floor above one
+       breaks, a dark hollow appears so you can see where you fell
+   To paint another stage: add an entry below with the room's key. The painting
+   should be the room's size x 2 (e.g. 66 x 28 tiles = 1056 x 448 px -> 2112 x 896).
+   Loaded after Backdrop.html and before Game.html.
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+  G.STAGE_ART = G.STAGE_ART || {};
+  G.STAGE_ART.stair = {
+    src: WV.url('images/stair/stair.webp'),
+    holes: [], // no hidden pockets in this painting
+    // the cracked slab over the dirt hole: slam it and drop down the hole to the exit (door 1 at the bottom)
+    breakable: { x: 55, y: 20, w: 5, openFromDoor: '1', img: WV.url('images/stair/stair_slab.png') },
+    // v0.2.45: what counts as ground (white) at 1 px per game px. Plants, hanging roots and vines are
+    // left out so they read as background: you walk through them, and your feet don't land on them.
+    ground: WV.url('images/stair/stair_ground.png')
+  };
+
+  // decode every painting once, as soon as the page loads
+  const imgs = {};
+  const grounds = {};
+  const breaks = {};
+  Object.keys(G.STAGE_ART).forEach((k) => {
+    const i = WV.image(); i.src = G.STAGE_ART[k].src; imgs[k] = i;
+    if (G.STAGE_ART[k].ground) { const g = WV.image(); g.src = G.STAGE_ART[k].ground; grounds[k] = g; }
+    const br = G.STAGE_ART[k].breakable; if (br && br.img) { const b = WV.image(); b.src = br.img; breaks[k] = b; }
+  });
+
+  /** Draws the painting for this room and hides the generated terrain. */
+  function addArt(scene) {
+    const rd = scene.rd, art = G.STAGE_ART[rd.key], img = imgs[rd.key], T = G.TILE;
+    if (!art || !img || !scene.layer) return;
+    const tex = 'stage_art_' + rd.key;
+    if (!scene.textures.exists(tex)) scene.textures.addImage(tex, img);
+    scene.add.image(0, 0, tex).setOrigin(0).setDisplaySize(rd.pxW, rd.pxH).setDepth(4.9);
+    const gimg = grounds[rd.key];
+    scene.stageMask = maskFor(rd.key, gimg && gimg.complete && gimg.naturalWidth ? gimg : img); // lets Cymon's feet follow the painted ground
+    // v0.2.46: painted breakable floor, drawn over its cracked tiles until a Gauntlet Slam breaks them
+    const br = art.breakable;
+    if (br) {
+      const S = G.CONFIG.tile, cracked = [], sd = scene.startData || {};
+      for (let x = br.x; x < br.x + br.w; x++) { const t = scene.layer.getTileAt(x, br.y); if (t && t.index === T.CRACKED) cracked.push(t); }
+      if (br.openFromDoor && sd.door === br.openFromDoor) {
+        cracked.forEach((t) => scene.layer.removeTileAt(t.x, t.y, true, true)); // back up from below: it's already broken
+      } else if (cracked.length && breaks[rd.key] && breaks[rd.key].naturalWidth) {
+        const key = 'stage_break_' + rd.key;
+        if (!scene.textures.exists(key)) scene.textures.addImage(key, breaks[rd.key]);
+        cracked.forEach((t) => t.setAlpha(0));
+        const slab = scene.add.image(br.x * S, br.y * S - 1, key).setOrigin(0).setDisplaySize(br.w * S, S + 1).setDepth(5.5);
+        const watch = scene.time.addEvent({ delay: 60, loop: true, callback: () => {
+          if (cracked.every((t) => scene.layer.getTileAt(t.x, t.y))) return;
+          watch.remove();
+          scene.tweens.add({ targets: slab, alpha: 0, y: slab.y + 10, duration: 260, onComplete: () => slab.destroy() });
+        } });
+      }
+    }
+    // the painting is the terrain now: hide the brick / soil canvas and the plain stone tiles
+    scene.children.list.forEach((o) => { if (o.texture && o.texture.key === 'wv_terrain') o.setVisible(false); });
+    // v0.2.48: keep the far background (darkened), drop the old foreground silhouette, turn the fog into a low eerie
+    // mist, then add the underground atmosphere (addAtmosphere below; values in CONFIG.atmosphere)
+    const A = atm();
+    scene.children.list.forEach((o) => {
+      const k = o.texture && o.texture.key;
+      if (k === 'wv_sil') o.setVisible(false);
+      else if (k === 'wv_backdrop') o.setTint(A.backdropTint);
+      else if (k === 'wv_fog') { if (o.depth < 0) o.setTint(A.fogColor).setAlpha(A.fog); else o.setTint(A.fogColor).setAlpha(A.fog * 0.35); }
+    });
+    if (A.enabled) addAtmosphere(scene);
+    scene.layer.forEachTile((t) => { if (t.index === T.STONE || t.index === T.STONE_TOP) t.setAlpha(0); });
+    // secret pockets: show a dark hollow once any tile right above it has been broken
+    (art.holes || []).forEach((h) => {
+      const S = G.CONFIG.tile;
+      const shade = scene.add.graphics().setDepth(4.95).setVisible(false);
+      shade.fillStyle(0x0b0d10, 0.55); shade.fillRect(h.x * S - 2, (h.y - 1) * S - 2, h.w * S + 4, (h.h + 1) * S + 4);
+      shade.fillStyle(0x0b0d10, 0.9); shade.fillRect(h.x * S, (h.y - 1) * S, h.w * S, (h.h + 1) * S);
+      const check = scene.time.addEvent({ delay: 150, loop: true, callback: () => {
+        for (let x = h.x; x < h.x + h.w; x++) {
+          if (!scene.layer.getTileAt(x, h.y - 1)) { shade.setVisible(true); check.remove(); return; }
+        }
+      } });
+    });
+  }
+
+  /* v0.2.51 — atmosphere, styled after the moonlit-castle and misty-graveyard references:
+     deep blue-teal shadows, cool cyan light shafts from above, a warm amber glow around Cymon,
+     thick ground fog that hugs every floor, drifting dust, spores and warm fireflies.
+     Colours are picked to sit with the teal stone, olive moss and dull gold of the stages.
+     Every value lives in CONFIG.atmosphere; SAFE ones are fine to tweak. */
+  G.CONFIG.atmosphere = Object.assign({
+    enabled: true,          // SAFE: false = no atmosphere effects at all
+    allStages: true,        // SAFE: false = only on painted stages (like the Stair Down)
+    darkness: 0.08,         // SAFE: how deep the shadows are away from Cymon (0 = off, 0.6 = very dark)
+    shadowColor: 0x0b1a24,  // SAFE: colour of the shadows (deep blue-teal)
+    lightRadius: 260,       // SAFE: size of the light around Cymon (px)
+    warmLight: 0.16,        // SAFE: warm amber glow around Cymon (0 = off)
+    warmColor: 0xffb35c,    // SAFE: colour of that glow
+    vignette: 0.85,         // SAFE: dark ombre frame around the screen edges (0 = off, 1 = deepest)
+    grade: 0xeef4f5,        // SAFE: cool colour wash over everything (0xFFFFFF = off)
+    backdropTint: 0xa9b9bb, // SAFE: tints the far background painting (0xFFFFFF = normal)
+    fog: 0.06,              // SAFE: the background's own mist (0 = off)
+    fogColor: 0xa9cfd0,     // SAFE: colour of all the fog (pale teal)
+    movingFog: 0.06,        // SAFE: thin drifting fog across the whole stage (0 = off)
+    fogSpeed: 0.03,         // SAFE: how fast the fog drifts (0.01 = slow creep, 0.06 = windy)
+    groundFog: 0.5,         // SAFE: fog lying on the floors (0 = off, 1 = very thick)
+    groundFogHeight: 13,    // SAFE: how high the ground fog rises (px)
+    beams: 0.16,            // SAFE: cool light shafts falling from the ceiling (0 = off)
+    beamColor: 0x8fd3e6,    // SAFE: colour of the light shafts
+    beamCount: 3,           // SAFE: how many light shafts per stage
+    dust: true, spores: true, fireflies: true, drips: true, // SAFE: floating dust, glowing spores, warm fireflies, water drips
+    dripEvery: [0.8, 2.6],  // SAFE: seconds between water drips (shortest, longest)
+    castGlow: 0.5,          // SAFE: glow of floating Wondercasts (was 0.16; 0 = off)
+    critterGlow: 0.45       // SAFE: glow around flying critters, in each one's own colour (0 = off)
+  }, G.CONFIG.atmosphere || {});
+  const atm = () => G.CONFIG.atmosphere;
+
+  /** Soft white textures (tinted when used), drawn once on canvases. */
+  function atmTextures(scene) {
+    const make = (key, w, h, draw) => { if (scene.textures.exists(key)) return; const cv = document.createElement('canvas'); cv.width = w; cv.height = h; draw(cv.getContext('2d'), w, h); scene.textures.addCanvas(key, cv); };
+    const radial = (c, s, stops) => { const g = c.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); stops.forEach(([o, a]) => g.addColorStop(o, 'rgba(255,255,255,' + a + ')')); c.fillStyle = g; c.fillRect(0, 0, s, s); };
+    // ombre frame: the middle stays clear and bright, then it darkens smoothly toward every edge
+    make('atm_vig2', 256, 256, (c, s) => { const g = c.createRadialGradient(s / 2, s / 2, s * 0.3, s / 2, s / 2, s * 0.74); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.45, 'rgba(255,255,255,0.18)'); g.addColorStop(0.8, 'rgba(255,255,255,0.65)'); g.addColorStop(1, 'rgba(255,255,255,1)'); c.fillStyle = g; c.fillRect(0, 0, s, s); });
+    // shadow with a soft hole in the middle: the hole is 8% of the image, everything else stays shaded
+    make('atm_dark', 512, 512, (c, s) => { const g = c.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s * 0.08); g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.45, 'rgba(255,255,255,0.15)'); g.addColorStop(1, 'rgba(255,255,255,1)'); c.fillStyle = g; c.fillRect(0, 0, s, s); });
+    make('atm_dot', 32, 32, (c, s) => radial(c, s, [[0, 1], [1, 0]]));
+    make('atm_glow', 128, 128, (c, s) => radial(c, s, [[0, 0.9], [0.4, 0.35], [1, 0]]));
+    make('atm_puff', 128, 128, (c, s) => radial(c, s, [[0, 0.55], [0.5, 0.25], [1, 0]]));
+    make('atm_beam', 64, 256, (c, w, h) => {
+      const g = c.createLinearGradient(0, 0, 0, h); g.addColorStop(0, 'rgba(255,255,255,0.9)'); g.addColorStop(0.7, 'rgba(255,255,255,0.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      c.fillStyle = g; c.fillRect(0, 0, w, h);
+      c.globalCompositeOperation = 'destination-in'; // soft left / right edges
+      const e = c.createLinearGradient(0, 0, w, 0); e.addColorStop(0, 'rgba(0,0,0,0)'); e.addColorStop(0.5, 'rgba(0,0,0,1)'); e.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = e; c.fillRect(0, 0, w, h);
+    });
+  }
+
+  /** Is this point ground? (painting's ground map if there is one, else the tiles) */
+  function groundAt(scene, x, y) {
+    const m = scene.stageMask;
+    if (m) { const k = m.w / scene.rd.pxW, px = Math.round(x * k), py = Math.round(y * k); return px >= 0 && py >= 0 && px < m.w && py < m.h && !!m.a[py * m.w + px]; }
+    return scene.solidPx(x, y, true);
+  }
+  /** Every floor surface (open above, ground below), sampled every few pixels across the stage. */
+  function floorSpots(scene) {
+    const rd = scene.rd, out = [], step = scene.stageMask ? 2 : 4;
+    for (let x = 4; x < rd.pxW - 4; x += 6) {
+      for (let y = step; y < rd.pxH; y += step) if (groundAt(scene, x, y) && !groundAt(scene, x, y - step)) out.push({ x, y });
+    }
+    return out;
+  }
+  /** Where water can drip and light can fall: columns with ceiling above and floor below. */
+  function dripSpots(scene) {
+    const rd = scene.rd, spots = [], step = scene.stageMask ? 2 : 4;
+    for (let x = 8; x < rd.pxW - 8; x += 6) {
+      let top = -1;
+      for (let y = step; y < rd.pxH; y += step) {
+        const here = groundAt(scene, x, y), above = groundAt(scene, x, y - step);
+        if (top < 0 && above && !here) top = y;
+        else if (top >= 0 && !above && here) { if (y - top > 40) spots.push({ x, top, bottom: y }); break; }
+      }
+    }
+    return spots;
+  }
+
+  /* v0.2.52 — glows: floating Wondercasts shine brighter, and every flying critter gets a soft glow in its own
+     colour (taken from the brightest parts of its art, so ghosts glow blue and emberbugs glow orange). */
+  const glowColors = {};
+  function glowColorOf(spr) {
+    if (spr.isTinted && spr.tintTopLeft !== 0xffffff) return spr.tintTopLeft;
+    const fr = spr.frame, id = spr.texture.key + ':' + fr.name;
+    if (glowColors[id] !== undefined) return glowColors[id];
+    let col = 0xffffff;
+    try {
+      const w = Math.max(1, Math.min(48, fr.cutWidth)), h = Math.max(1, Math.min(48, fr.cutHeight));
+      const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+      const c = cv.getContext('2d'); c.drawImage(spr.texture.getSourceImage(), fr.cutX, fr.cutY, fr.cutWidth, fr.cutHeight, 0, 0, w, h);
+      const d = c.getImageData(0, 0, w, h).data; let r = 0, g = 0, b = 0, n = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i + 3] > 128) { const k = d[i] + d[i + 1] + d[i + 2]; r += d[i] * k; g += d[i + 1] * k; b += d[i + 2] * k; n += k; }
+      if (n) { const hsv = Phaser.Display.Color.RGBToHSV(r / n, g / n, b / n); col = Phaser.Display.Color.HSVToRGB(hsv.h, Math.min(1, hsv.s * 1.4 + 0.15), 1).color; }
+    } catch (e) { /* art not readable: white glow */ }
+    return (glowColors[id] = col);
+  }
+  function addGlows(scene) {
+    const A = atm(), w = scene.wv;
+    if (A.castGlow > 0 && w && w.floatCasts && w.glows) Object.keys(w.floatCasts).forEach((k) => {
+      const fc = w.floatCasts[k], gl = w.glows[k];
+      if (!fc || fc.still || !gl) return; // only the floating ones
+      gl.setAlpha(A.castGlow).setScale(1.5).setDepth(6);
+      scene.tweens.add({ targets: gl, alpha: A.castGlow * 0.65, scale: 1.25, duration: 1300 + Math.random() * 700, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+    });
+    if (A.critterGlow > 0) {
+      const lit = new Map();
+      const upd = () => {
+        for (const e of scene.enemies || []) {
+          const s = e.spr; if (!s) continue;
+          const flying = !s.body || !s.body.allowGravity || s.body.gravity.y === 0;
+          if (!flying || (e.constructor && /Gorling/.test(e.constructor.name))) continue;
+          let gl = lit.get(e);
+          if (!gl && e.alive && s.active) {
+            const sz = Math.max(s.displayWidth, s.displayHeight) * 2.4;
+            gl = scene.add.image(s.x, s.y, 'atm_glow').setTint(glowColorOf(s)).setBlendMode(Phaser.BlendModes.ADD)
+              .setDepth((s.depth || 15) - 0.1).setAlpha(A.critterGlow).setDisplaySize(sz, sz);
+            scene.tweens.add({ targets: gl, alpha: A.critterGlow * 0.7, duration: 900 + Math.random() * 500, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+            lit.set(e, gl);
+          }
+          if (!gl) continue;
+          if (!e.alive || !s.active) { gl.destroy(); lit.delete(e); continue; }
+          gl.setPosition(s.x, s.y).setVisible(s.visible);
+        }
+      };
+      scene.events.on('postupdate', upd);
+      scene.events.once('shutdown', () => scene.events.off('postupdate', upd));
+    }
+  }
+
+  function addAtmosphere(scene) {
+    const A = atm(), rd = scene.rd, cam = scene.cameras.main;
+    atmTextures(scene);
+    const follow = [], floors = floorSpots(scene), spots = dripSpots(scene);
+    addGlows(scene);
+    // cool colour wash and blue-black edges, kept over the camera view
+    if (A.grade !== 0xFFFFFF) {
+      const grade = scene.add.rectangle(0, 0, 10, 10, A.grade).setOrigin(0.5).setDepth(34).setBlendMode(Phaser.BlendModes.MULTIPLY);
+      follow.push((v) => grade.setPosition(v.centerX, v.centerY).setSize(v.width + 4, v.height + 4));
+    }
+    if (A.vignette > 0) {
+      const vig = scene.add.image(0, 0, 'atm_vig2').setDepth(36).setAlpha(A.vignette).setTint(A.shadowColor);
+      follow.push((v) => vig.setPosition(v.centerX, v.centerY).setDisplaySize(v.width * 1.04, v.height * 1.04));
+    }
+    // blue-teal shadow that Cymon's light pushes back (it breathes slowly), plus a warm amber glow on him
+    let dark = null, warm = null;
+    if (A.darkness > 0 && scene.player) {
+      const size = A.lightRadius / 0.08;
+      dark = scene.add.image(0, 0, 'atm_dark').setDepth(35).setDisplaySize(size, size).setAlpha(A.darkness).setTint(A.shadowColor);
+      scene.tweens.add({ targets: dark, alpha: A.darkness * 0.88, duration: 2200, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+    }
+    if (A.warmLight > 0 && scene.player) {
+      warm = scene.add.image(0, 0, 'atm_glow').setDepth(25).setDisplaySize(A.lightRadius * 1.6, A.lightRadius * 1.6)
+        .setTint(A.warmColor).setAlpha(A.warmLight).setBlendMode(Phaser.BlendModes.ADD);
+      scene.tweens.add({ targets: warm, alpha: A.warmLight * 0.8, duration: 160, yoyo: true, repeat: -1, repeatDelay: 900, ease: 'Sine.InOut' }); // a faint flicker
+    }
+    const tick = () => {
+      const v = cam.worldView; follow.forEach((f) => f(v));
+      if (scene.player) { const p = scene.player.spr; if (dark) dark.setPosition(p.x, p.y - 14); if (warm) warm.setPosition(p.x, p.y - 14); }
+    };
+    tick();
+    scene.events.on('postupdate', tick);
+    scene.events.once('shutdown', () => scene.events.off('postupdate', tick));
+    // cool light shafts falling from the ceiling, spread across the stage
+    if (A.beams > 0 && spots.length) {
+      const n = Math.min(A.beamCount, spots.length);
+      for (let i = 0; i < n; i++) {
+        const s = spots[Math.floor((i + 0.5) * spots.length / n)], h = (s.bottom - s.top) + 24;
+        const b = scene.add.image(s.x, s.top - 4, 'atm_beam').setOrigin(0.5, 0).setDisplaySize(46, h).setAngle(-14 + i * 9)
+          .setTint(A.beamColor).setAlpha(A.beams).setBlendMode(Phaser.BlendModes.ADD).setDepth(4.95);
+        scene.tweens.add({ targets: b, alpha: A.beams * 0.55, duration: 2600 + i * 700, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+        const pool = scene.add.image(s.x - Math.tan((-14 + i * 9) * Math.PI / 180) * h, s.bottom - 2, 'atm_glow').setDisplaySize(70, 16)
+          .setTint(A.beamColor).setAlpha(A.beams * 1.2).setBlendMode(Phaser.BlendModes.ADD).setDepth(6);
+        scene.tweens.add({ targets: pool, alpha: A.beams * 0.6, duration: 2600 + i * 700, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+      }
+    }
+    // thick ground fog: a soft band painted along every floor (one behind Cymon, a thinner one in front of his feet)
+    if (A.groundFog > 0 && floors.length) {
+      const s = 4, cv = document.createElement('canvas'); cv.width = Math.ceil(rd.pxW / s); cv.height = Math.ceil(rd.pxH / s);
+      const c = cv.getContext('2d'), H = A.groundFogHeight;
+      floors.forEach((f) => {
+        const g = c.createLinearGradient(0, (f.y - H) / s, 0, (f.y + 6) / s);
+        g.addColorStop(0, 'rgba(255,255,255,0)'); g.addColorStop(0.65, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0.8)');
+        c.fillStyle = g; c.fillRect((f.x - 4) / s, (f.y - H) / s, 8 / s + 1, (H + 6) / s);
+      });
+      const soft = document.createElement('canvas'); soft.width = cv.width; soft.height = cv.height;
+      const sc = soft.getContext('2d'); sc.filter = 'blur(3px)'; sc.drawImage(cv, 0, 0);
+      const key = 'atm_ground_' + rd.key; if (scene.textures.exists(key)) scene.textures.remove(key);
+      scene.textures.addCanvas(key, soft);
+      const back = scene.add.image(0, 0, key).setOrigin(0).setScale(s).setDepth(6).setTint(A.fogColor).setAlpha(A.groundFog);
+      const front = scene.add.image(0, 0, key).setOrigin(0).setScale(s).setDepth(29).setTint(A.fogColor).setAlpha(A.groundFog * 0.45);
+      scene.tweens.add({ targets: back, x: 6, duration: 4200, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+      scene.tweens.add({ targets: front, x: -8, alpha: A.groundFog * 0.3, duration: 5200, yoyo: true, repeat: -1, ease: 'Sine.InOut' });
+      // rolling fog puffs that drift along the floors
+      const zone = { getRandomPoint: (p) => { const f = floors[Math.floor(Math.random() * floors.length)]; p.x = f.x; p.y = f.y - 1 - Math.random() * H * 0.3; return p; } };
+      scene.add.particles(0, 0, 'atm_puff', {
+        emitZone: { type: 'random', source: zone }, lifespan: { min: 6000, max: 11000 },
+        speedX: { min: 4, max: 12 }, speedY: { min: -0.5, max: 0.5 }, scale: { min: 0.22, max: 0.5 }, tint: A.fogColor,
+        alpha: { onEmit: () => 0, onUpdate: (p, k, t) => Math.sin(t * Math.PI) * 0.35 * A.groundFog }, frequency: 140
+      }).setDepth(28);
+    }
+    // drifting fog banks across the whole stage
+    if (A.movingFog > 0 && scene.textures.exists('wv_fog')) {
+      const back = scene.add.tileSprite(0, rd.pxH * 0.3, rd.pxW, rd.pxH * 0.7, 'wv_fog').setOrigin(0).setDepth(6).setTint(A.fogColor).setAlpha(A.movingFog).setTileScale(2.4, 1.6);
+      const front = scene.add.tileSprite(0, 0, rd.pxW, rd.pxH, 'wv_fog').setOrigin(0).setDepth(28).setTint(A.fogColor).setAlpha(A.movingFog * 0.4).setTileScale(3.2, 2.2);
+      const drift = (time, dt) => {
+        back.tilePositionX += dt * A.fogSpeed; front.tilePositionX -= dt * A.fogSpeed * 1.6;
+        back.tilePositionY = Math.sin(time / 5000) * 8; front.tilePositionY = Math.cos(time / 6500) * 10;
+      };
+      scene.events.on('update', drift);
+      scene.events.once('shutdown', () => scene.events.off('update', drift));
+    }
+    // floating dust, rising cyan spores and warm fireflies
+    if (A.dust) scene.add.particles(0, 0, 'atm_dot', {
+      x: { min: 0, max: rd.pxW }, y: { min: 0, max: rd.pxH }, lifespan: { min: 5000, max: 9000 },
+      speedX: { min: -4, max: 4 }, speedY: { min: -2, max: 5 }, scale: { min: 0.05, max: 0.13 },
+      alpha: { onEmit: () => 0, onUpdate: (p, k, t) => Math.sin(t * Math.PI) * 0.45 }, tint: 0xcfe3ea, frequency: 80
+    }).setDepth(26);
+    if (A.spores) scene.add.particles(0, 0, 'atm_dot', {
+      x: { min: 0, max: rd.pxW }, y: { min: rd.pxH * 0.25, max: rd.pxH }, lifespan: { min: 6000, max: 10000 },
+      speedX: { min: -3, max: 3 }, speedY: { min: -7, max: -1 }, scale: { min: 0.1, max: 0.22 },
+      alpha: { onEmit: () => 0, onUpdate: (p, k, t) => Math.sin(t * Math.PI) * 0.75 }, tint: [0x7fe8d8, 0x8fd3e6],
+      blendMode: 'ADD', frequency: 380
+    }).setDepth(27);
+    if (A.fireflies && floors.length) {
+      const zone = { getRandomPoint: (p) => { const f = floors[Math.floor(Math.random() * floors.length)]; p.x = f.x; p.y = f.y - 10 - Math.random() * 50; return p; } };
+      scene.add.particles(0, 0, 'atm_dot', {
+        emitZone: { type: 'random', source: zone }, lifespan: { min: 3000, max: 6000 },
+        speedX: { min: -8, max: 8 }, speedY: { min: -6, max: 4 }, scale: { min: 0.1, max: 0.18 },
+        alpha: { onEmit: () => 0, onUpdate: (p, k, t) => Math.max(0, Math.sin(t * Math.PI * 3)) * 0.9 }, tint: [0xffc070, 0xffd890],
+        blendMode: 'ADD', frequency: 520
+      }).setDepth(27);
+    }
+    // water drips: a drop swells under the ceiling, falls, and splashes
+    if (A.drips && spots.length) {
+      const next = () => scene.time.delayedCall(1000 * Phaser.Math.FloatBetween(A.dripEvery[0], A.dripEvery[1]), drip);
+      const drip = () => {
+        const s = spots[Math.floor(Math.random() * spots.length)];
+        const d = scene.add.image(s.x, s.top + 1, 'atm_dot').setTint(0xa8d4e4).setScale(0.04, 0.08).setAlpha(0.85).setDepth(8);
+        scene.tweens.add({ targets: d, scaleX: 0.08, scaleY: 0.14, duration: 700, ease: 'Sine.Out', onComplete: () => {
+          scene.tweens.add({ targets: d, y: s.bottom - 1, scaleY: 0.2, duration: Math.sqrt(2 * (s.bottom - s.top) / 700) * 1000, ease: 'Quad.In',
+            onComplete: () => { d.destroy(); scene.burst('water', s.x, s.bottom - 1, 3); } });
+        } });
+        next();
+      };
+      next();
+    }
+  }
+
+  // run after the room is fully built (other hooks paint the terrain during create)
+  const origCreate = G.World.onCreate;
+  G.World.onCreate = function (scene) {
+    origCreate.apply(this, arguments);
+    const key = scene.rd && scene.rd.key, img = imgs[key];
+    if (!key || !G.STAGE_ART[key] || !img) { // v0.2.50: every other stage gets the underground atmosphere too
+      if (key && atm().enabled && atm().allStages !== false) scene.events.once('update', () => addAtmosphere(scene));
+      return;
+    }
+    const go = () => scene.events.once('update', () => addArt(scene));
+    if (img.complete && img.naturalWidth) go(); else img.addEventListener('load', go, { once: true });
+  };
+
+  /* v0.2.44 — feet on the painted ground.
+     The floor tiles can only sit on the 16 px grid, but painted stone sits wherever the artist put it
+     (up to ~9 px above or below a tile top). While Cymon stands on a painted stage, read the painting's
+     transparency under his feet and nudge his sprite onto the painted surface. Physics is unchanged. */
+  const masks = {};
+  function maskFor(key, img) {
+    if (masks[key]) return masks[key];
+    const cv = document.createElement('canvas'); cv.width = img.naturalWidth; cv.height = img.naturalHeight;
+    const ctx = cv.getContext('2d'); ctx.drawImage(img, 0, 0);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height).data, w = cv.width, h = cv.height;
+    // ground = opaque and bright (a ground mask is black/white; a painting counts every opaque pixel)
+    const a = new Uint8Array(w * h); for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3] > 128 && d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2] > (img === imgs[key] ? -1 : 384) ? 1 : 0;
+    return (masks[key] = { a, w, h });
+  }
+  /** Painted ground height (game px) at column x, searched within `reach` px of y. null = none found. */
+  function surfaceAt(sc, x, y) {
+    const m = sc.stageMask; if (!m) return null;
+    const k = m.w / sc.rd.pxW, run = Math.round(6 * k), reach = (G.CONFIG.stageArt || {}).feetReach || 12;
+    const px = Math.round(x * k); if (px < 0 || px >= m.w) return null;
+    const y0 = Math.max(0, Math.round((y - reach) * k)), y1 = Math.min(m.h - run - 1, Math.round((y + reach) * k));
+    for (let py = Math.max(1, y0); py <= y1; py++) {
+      if (!m.a[py * m.w + px] || m.a[(py - 1) * m.w + px]) continue; // the top edge of ground: open above, solid here
+      let solid = true; for (let j = 1; j < run; j++) if (!m.a[(py + j) * m.w + px]) { solid = false; break; }
+      if (solid) return py / k;
+    }
+    return null;
+  }
+  const origSync = G.Player.prototype.syncVisual;
+  G.Player.prototype.syncVisual = function () {
+    origSync.apply(this, arguments);
+    const sc = this.scene; if (!sc) return;
+    // v0.2.53: on every stage his feet sit a little into the ground's top edge instead of perched on it
+    const b = this.body, sink = this.grounded ? (G.CONFIG.player.footSink || 0) : 0;
+    let target = sink;
+    if (this.grounded && sc.stageMask) {
+      const s = surfaceAt(sc, b.center.x, b.bottom);
+      if (s !== null) target = s - b.bottom + sink;
+    }
+    this.artOff = (this.artOff || 0) + (target - (this.artOff || 0)) * 0.35; // ease, so steps don't pop
+    if (Math.abs(this.artOff) < 0.05) this.artOff = 0;
+    this.spr.y += this.artOff;
+    if (this.mounted && this.mountSpr) this.mountSpr.y += this.artOff;
+  };
+})();
+/* =====================================================================
+   v0.2.64 — Stage 1-2 "The Root Cellars", rebuilt from Cyrus's stage design (7542 x 2121 layers).
+   Sized so the Wondercasts painted in his art match our floating ones (24 tiles tall, like The Drifts).
+   His land, platforms, props, light, fog and colour layers are the art. Slabs, lift and rocks move as
+   separate pieces. Everything is placed from his marker picture.
+   ===================================================================== */
+(function () {
+  const G = window.GAME, KEY = 'cellars', T = 16, W = 84, H = 24;
+  const ART_W = 1346.8, ART_H = 378.75; // his 7542 x 2121 picture at 5.6 picture px per game px
+  const ART = {
+    slab1: WV.url('images/cellars/slab1.webp'),
+    slab2: WV.url('images/cellars/slab2.webp'),
+    lift: WV.url('images/cellars/lift.webp'),
+    rockA: WV.url('images/cellars/rockA.webp'),
+    rockB: WV.url('images/cellars/rockB.webp'),
+    s0: WV.url('images/cellars/s0.webp'),
+    s1: WV.url('images/cellars/s1.webp'),
+    ov: WV.url('images/cellars/ov.webp'),
+    fog: WV.url('images/cellars/fog.webp'),
+    gr: WV.url('images/cellars/gr.webp'),
+    old: WV.url('images/cellars/old.webp')
+  };
+  // height (px) of the painted stone every 2 px across the stage, so feet follow the painting (-1 = no floor)
+  const TOPS = [321,321,321,321,321,321,321,321,321,320,321,321,321,321,321,321,321,321,321,321,321,320,320,320,320,320,320,320,320,320,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,322,323,323,324,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,320,320,320,320,320,320,320,320,319,319,319,319,320,320,320,320,320,320,320,320,320,320,319,319,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,322,322,322,322,322,322,322,322,322,322,322,322,322,322,322,322,322,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,321,320,320,320,320,320,320,320,320,320,320,320,320,320,320,146,146,146,146,145,146,145,145,145,145,145,145,145,144,144,144,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,144,144,144,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,146,146,146,146,146,146,146,146,146,146,146,146,146,146,147,147,147,147,147,147,147,147,147,147,147,147,146,146,146,146,147,147,147,146,146,146,146,146,146,146,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,145,166,319,319,319,319,319,319,319,320,320,320,320,319,319,319,320,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,320,320,320,320,320,320,320,320,319,319,319,319,319,319,320,320,320,320,320,320,320,320,320,320,320,319,319,319,319,319,319,319,319,319,319,319,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,322,323,323,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,319,319,319,319,319,319,319,319,319,319,319,320,320,320,319,320,320,321,320,321,321,320,320,320,320,320,320,321,321,321,321,321,321,321,321,321,321,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,319,319,319,319,319,319,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320,320];
+  const TUNE = {
+    veil: 0.5,        // SAFE: how much the cave behind is darkened toward the design's deep teal (0 = off)
+    liftSpeed: 0.9,   // SAFE: speed of the stone lift beside the tall pillar (higher = faster)
+    slabTravel: 50,   // SAFE: how far (px) the two slabs over the water slide
+    oldCastSize: 17   // SAFE: size (px) of the old Wondercasts lying on the ground
+  };
+  // the five crumbling rocks: left edge and width in px (their tops are at y = 278)
+  const ROCKS = [[798.4, 26.4], [832.3, 26.4], [875, 26.4], [908.2, 26.6], [950, 26.4]], ROCK_TOP = 278;
+  /* ---- the map, built from the design (tiles are 16 px; row 20 = floor, row 9 = top of the pillar) ---- */
+  function buildMap() {
+    const m = Array.from({ length: H }, () => new Array(W).fill('.'));
+    const fill = (x0, x1, y0, y1, ch) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) m[y][x] = ch; };
+    const put = (ch, y, xs) => xs.forEach((x) => { m[y][x] = ch; });
+    fill(0, 0, 0, H - 1, '#'); fill(W - 1, W - 1, 0, H - 1, '#');
+    fill(0, 6, 20, H - 1, '#');      // left bank
+    fill(7, 19, 20, H - 1, '~');     // water
+    fill(20, 32, 20, H - 1, '#');    // brambles stretch
+    fill(33, 47, 9, H - 1, '#');     // tall pillar
+    fill(48, 49, 20, H - 1, '#');    // small ledge after it
+    fill(50, 60, 23, H - 1, '#');    // bottom of the bramble pit
+    fill(61, W - 1, 20, H - 1, '#'); // right bank
+    put('2', 19, [1]); put('P', 19, [3]); put('3', 19, [82]); // entrance, start, exit
+    put('H', 8, [35]); put('H', 19, [64]);                    // the two checkpoints
+    put('W', 15, [3, 4, 5, 23, 24, 66, 67, 68, 69]);          // floating Wondercasts, one jump above the floor
+    put('W', 4, [37, 38, 39]); put('W', 13, [52, 58]);
+    put('w', 19, [5]); put('w', 8, [38, 43]);                 // old Wondercasts on the ground
+    put('s', 8, [41]); put('s', 19, [70, 76]);                // Shellcrawlers
+    put('h', 11, [28]);                                       // Emberfly marker: spits fireballs
+    put('q', 12, [55, 75]); put('q', 11, [69]);               // cyan markers: Nazari ghosts that swoop down
+    put('M', 17, [8, 13]); put('V', 17, [30]);                // two sliding slabs and the lift
+    put('^', 19, [23, 24, 27, 28]);                           // brambles on the floor
+    for (let x = 50; x <= 60; x++) m[22][x] = '^';            // brambles in the pit
+    return m.map((r) => r.join(''));
+  }
+  G.ROOMS[KEY].map = buildMap();
+  G.ROOMS[KEY].shafts = []; // his own light beams are used instead
+  const IMG = {};
+  Object.keys(ART).forEach((k) => { const i = WV.image(); i.src = ART[k]; IMG[k] = i; });
+  const topAt = (x) => TOPS[Math.max(0, Math.min(TOPS.length - 1, Math.floor(x / 2)))];
+  let mask = null;
+  function feetMask() {
+    if (mask) return mask;
+    const w = W * T, h = H * T, a = new Uint8Array(w * h);
+    for (let x = 0; x < w; x++) { const t = topAt(x); if (t >= 0) for (let y = t; y < h; y++) a[y * w + x] = 1; }
+    return (mask = { a, w, h });
+  }
+  function dress(scene) {
+    const w = scene.wv, rd = scene.rd, hz = G.CONFIG.hazards, pr = scene.player.rect;
+    const add = (k, x, y, dw, dh, depth) => {
+      const key = 'st12_' + k;
+      if (!scene.textures.exists(key)) { if (!IMG[k].complete || !IMG[k].naturalWidth) return null; scene.textures.addImage(key, IMG[k]); }
+      return scene.add.image(x, y, key).setDepth(depth).setOrigin(0).setDisplaySize(dw, dh);
+    };
+    scene.cameras.main.setBounds(0, 0, rd.pxW, Math.floor(ART_H)); // stop at the painting's bottom edge
+    // hide the generated bricks, door arches and thorn drawings: the painting shows them
+    scene.children.list.forEach((o) => { const k = o.texture && o.texture.key; if (k === 'wv_terrain' || k === 'door') o.setVisible(false); });
+    w.thorns.forEach((t) => { t.spr.setVisible(false); const deep = t.rect.y > 330; t.rect = G.rect(t.x - 7, deep ? 348 : 310, 14, deep ? 20 : 10); });
+    // scenery, back to front
+    if (TUNE.veil > 0) scene.add.rectangle(0, 0, rd.pxW, rd.pxH, 0x17262a, TUNE.veil).setOrigin(0).setDepth(0);
+    add('s0', 0, 0, ART_W / 2 + 0.4, ART_H, 3); add('s1', ART_W / 2, 0, ART_W / 2, ART_H, 3);
+    // light, fog and colour lie over everything, just under the foliage silhouette (depth 40)
+    add('gr', 0, 0, ART_W, ART_H, 37);
+    const rays = add('ov', 0, 0, ART_W, ART_H, 38), fog = add('fog', -10, 0, ART_W + 20, ART_H, 39);
+    if (rays) scene.tweens.add({ targets: rays, alpha: { from: 0.8, to: 1 }, duration: 3200, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    if (fog) scene.tweens.add({ targets: fog, x: 0, duration: 9000, yoyo: true, repeat: -1, ease: 'Sine.easeInOut' });
+    // our see-through water, tucked behind the painted banks
+    scene.children.list.forEach((o) => { if (o.texture && o.texture.key === 'wv_water') o.setDepth(2).setY(1); });
+    // the slabs over the water and the lift: [art, centre x, art top, width, height, standing height, travel x, travel y, speed]
+    const DEF = [['slab1', 138.6, 299.3, 30.7, 27.5, 300.5, TUNE.slabTravel, 0, 0], ['slab2', 227.5, 284.6, 42.5, 22.9, 286, TUNE.slabTravel, 0, 0],
+      ['lift', 515.5, 293.2, 27.3, 25, 296.5, 0, -153, TUNE.liftSpeed]];
+    const riders = [];
+    w.movers.slice().sort((a, b) => a.ax - b.ax).forEach((m, i) => {
+      const d = DEF[i]; if (!d) return;
+      if (m.deco) { m.deco.destroy(); m.deco = null; }
+      m.img.setAlpha(0).setDisplaySize(d[3] - 3, 10);
+      m.ax = d[1]; m.ay = d[5] + 5; m.dx = d[6]; m.dy = d[7]; if (d[8]) m.speed = d[8];
+      m.img.body.reset(m.ax, m.ay);
+      m.piece = d[0];
+      const spr = add(d[0], 0, 0, d[3], d[4], 6); if (!spr) { m.img.setAlpha(1); return; }
+      spr.setOrigin(0.5, 0); riders.push({ m, spr, off: d[2] - d[5] - 5 });
+    });
+    // crumbling rocks: stand on one and it shakes, falls, and comes back later
+    const rocks = ROCKS.map(([x, rw], i) => {
+      const r = { x: x + rw / 2, y: ROCK_TOP - 2, state: 'solid', t: 0 };
+      r.body = scene.physics.add.image(r.x, ROCK_TOP + 5, 'platform').setAlpha(0).setDisplaySize(rw - 2, 10);
+      r.body.body.setImmovable(true); r.body.body.setAllowGravity(false);
+      r.spr = add(i % 2 ? 'rockB' : 'rockA', 0, 0, 28.6, 46.1, 6);
+      if (r.spr) r.spr.setOrigin(0.5, 0).setPosition(r.x, r.y); else r.body.setAlpha(1);
+      scene.physics.add.collider(pr, r.body, (a) => {
+        if (!a.body.touching.down) return;
+        a.body.blocked.down = true;
+        if (r.state === 'solid') { r.state = 'shake'; r.t = hz.crumbleDelay; scene.burst('dust', r.x, ROCK_TOP, 4); }
+      }, (a, b) => r.state !== 'gone' && a.body.velocity.y >= -1 && a.body.prev.y + a.body.height <= b.body.y + 6);
+      return r;
+    });
+    scene.st12Rocks = rocks;
+    // old, dead Wondercasts on the ground: upright, mirrored, and toppled on their side
+    const LOOK = { '5,19': [0, false], '38,8': [0, true], '43,8': [-78, false] };
+    Object.keys(LOOK).forEach((k) => {
+      const f = w.floatCasts[k]; if (!f) return;
+      const key = 'st12_old', cx = Number(k.split(',')[0]) * T + 8;
+      if (!scene.textures.exists(key)) { if (!IMG.old.naturalWidth) return; scene.textures.addImage(key, IMG.old); }
+      f.spr.setTexture(key).setOrigin(0.5).setScale(TUNE.oldCastSize / 98).setFlipX(LOOK[k][1]).setAngle(LOOK[k][0]);
+      f.spr.y = f.base = topAt(cx) - TUNE.oldCastSize * (LOOK[k][0] ? 0.43 : 0.5) + 3;
+      if (w.glows[k]) w.glows[k].setAlpha(0.05);
+    });
+    // a Courser left here before the stage was rebuilt: stand him on the floor
+    const c = scene.courserEnt;
+    if (c) { c.x = Math.min(c.x, rd.pxW - 40); let y = Math.max(8, Math.min(c.y, 300) - 4); while (y < rd.pxH && !scene.solidPx(c.x, y)) y += 2; c.y = y; G.state.courser.x = c.x; G.state.courser.y = y; }
+    const tick = (time, ms) => {
+      riders.forEach((r) => r.spr.setPosition(r.m.img.x, r.m.img.y + r.off));
+      const dt = Math.min((ms || 0) / 1000, 1 / 30);
+      rocks.forEach((r) => {
+        if (r.state === 'solid') return;
+        r.t -= dt;
+        if (r.state === 'shake') {
+          if (r.spr) r.spr.x = r.x + (Math.random() - 0.5) * 2;
+          if (r.t <= 0) {
+            r.state = 'gone'; r.t = hz.crumbleRespawn; scene.burst('stone', r.x, ROCK_TOP + 8, 8); G.World.sfx('crumble');
+            if (r.spr) scene.tweens.add({ targets: r.spr, y: r.y + 50, alpha: 0, duration: 420, ease: 'Quad.In' });
+          }
+        } else if (r.t <= 0 && !G.overlap(G.rect(r.x - 14, ROCK_TOP, 28, 12), scene.player.hitRect())) {
+          r.state = 'solid';
+          if (r.spr) { scene.tweens.killTweensOf(r.spr); r.spr.setPosition(r.x, r.y); scene.tweens.add({ targets: r.spr, alpha: 1, duration: 300 }); }
+        }
+      });
+    };
+    tick(0, 0);
+    scene.events.on('postupdate', tick);
+    scene.stageMask = feetMask();
+    scene.events.once('shutdown', () => { scene.events.off('postupdate', tick); scene.stageMask = null; });
+  }
+  const origCreate = G.World.onCreate;
+  G.World.onCreate = function (scene) {
+    origCreate.apply(this, arguments);
+    if (!scene.rd || scene.rd.key !== KEY) return;
+    try { dress(scene); } catch (e) { console.warn('Root Cellars art failed', e); }
+  };
+})();
+/* v0.2.65 — feet on moving stone: whenever Cymon stands on a slab, lift or crumbling rock (any stage), his soles
+   are pinned to the middle of its top face each frame, so he never hovers over it while it moves. */
+(function () {
+  const G = window.GAME;
+  const DEPTH = { slab1: 4.5, slab2: 5, lift: 5.5 }; // px from the standing edge to the middle of each stone's top face
+  const origCreate = G.World.onCreate;
+  G.World.onCreate = function (scene) {
+    origCreate.apply(this, arguments);
+    const w = scene.wv; if (!w || !w.movers || !(w.movers.length || (scene.st12Rocks && scene.st12Rocks.length))) return;
+    const plant = () => {
+      const p = scene.player; if (!p || !p.body || p.state === 'dead' || p.mounted) return;
+      const b = p.body;
+      const on = (img, depth) => {
+        const top = img.y - img.displayHeight / 2, half = img.displayWidth / 2, vy = img.body ? img.body.velocity.y : 0;
+        if (b.right <= img.x - half || b.left >= img.x + half || Math.abs(b.bottom - top) > 5 || b.velocity.y < vy - 20) return false;
+        p.spr.y = top + depth; return true;
+      };
+      for (const m of w.movers) if (on(m.img, DEPTH[m.piece] || 5)) return;
+      for (const r of scene.st12Rocks || []) if (r.state !== 'gone' && on(r.body, 6)) return;
+    };
+    scene.events.on('postupdate', plant);
+    scene.events.once('shutdown', () => { scene.events.off('postupdate', plant); scene.st12Rocks = null; });
+  };
+})();
+</script>

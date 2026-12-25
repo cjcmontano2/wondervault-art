@@ -1,0 +1,39 @@
+<script>
+/* Sounds.html
+   v0.9.5 Recorded sound effects (Cyrus's files): Gorling's scream, hurt and landing growl, and Dot turning into a parachute.
+   Load it after World.html. If a sound is not ready yet, the old drawn-in-code sound plays instead. */
+(function () {
+  const G = window.GAME, W = G.World;
+  const S = G.CONFIG.sounds = { // SAFE: loudness of each sound (0 = off, 1 = very loud)
+    scream: 0.5, hurt: 0.5, land: 0.32, parachute: 0.5
+  };
+  const DATA = {
+    scream: 'sounds/scream.aac',
+    hurt: 'sounds/hurt.aac',
+    land: 'sounds/land.aac',
+    parachute: 'sounds/parachute.aac'
+  };
+  const RANK = { scream: 3, hurt: 2, land: 1 }; // Gorling has one voice: a more important sound cuts off a smaller one
+  const LEAD = 0.047; // the first moment of every file is silence added by the encoder
+  const buf = {}; let asked = false, voice = null;
+  function load() {
+    const c = G.Audio.ctx; if (asked || !c) return; asked = true;
+    Object.keys(DATA).forEach((k) => { WV.bytes(DATA[k]).then((b) => { const p = c.decodeAudioData(b, (x) => { buf[k] = x; }, () => {}); if (p && p.catch) p.catch(() => {}); }).catch(() => { /* the old sound stays */ }); });
+  }
+  const unlock0 = G.Audio.unlock; G.Audio.unlock = function () { unlock0.apply(G.Audio, arguments); load(); };
+  /** Plays a recorded sound. Returns false when it is not ready, so the caller can use the old one. */
+  function play(name) {
+    const c = G.Audio.ctx; load(); if (!c || !buf[name]) return false; if (G.Audio.muted) return true;
+    const rank = RANK[name] || 0, t = c.currentTime;
+    if (rank) {
+      if (voice && voice.until > t) { if (voice.rank > rank && name === 'land') return true; voice.g.gain.cancelScheduledValues(t); voice.g.gain.setValueAtTime(voice.vol, t); voice.g.gain.linearRampToValueAtTime(0, t + 0.06); try { voice.s.stop(t + 0.08); } catch (e) { /* already over */ } }
+    }
+    const s = c.createBufferSource(), g = c.createGain(), vol = S[name]; s.buffer = buf[name]; g.gain.setValueAtTime(vol, t); s.connect(g); g.connect(G.Audio.master); s.start(t, LEAD);
+    if (rank) voice = { s, g, vol, rank, until: t + buf[name].duration - LEAD };
+    return true;
+  }
+  G.Sounds = { play };
+  const MAP = { scream: 'scream', bossHit: 'hurt', bossLand: 'land' }, sfx0 = W.sfx;
+  W.sfx = function (name) { if (MAP[name] && play(MAP[name])) return; sfx0(name); };
+})();
+</script>

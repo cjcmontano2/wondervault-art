@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <base target="_top">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#07090b"><meta name="color-scheme" content="dark">
+  <meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>The Oddlands: Wondervault</title>
+  <script>window.WV_CHAPTER = <?!= chapter ?>;</script>
+  <?!= include('Files'); ?>
+  <?!= include('Style'); ?>
+  <!-- Phaser 3, pinned version, classic script tag -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <div id="game"></div>
+
+    <!-- Loading -->
+    <div id="loading" class="screen">
+      <div class="load-title">WONDERVAULT</div>
+      <div class="bar"><i id="loadBar"></i></div>
+      <div id="loadText">Loading…</div>
+    </div>
+
+    <!-- Title menu -->
+    <div id="title" class="screen hidden">
+      <div class="logo">
+        <!-- v0.2.39: Oddlands Chronicles logo; the shard in the A glows brighter under the cursor -->
+        <div class="logo-art">
+          <img class="logo-img" alt="Oddlands Chronicles" data-file="images/home/logo.webp">
+          <div class="logo-shard"><img alt="" data-file="images/home/logo_shard.png"></div>
+        </div>
+        <div class="logo-sub">WONDERVAULT</div>
+      </div>
+      <div class="menu">
+        <button id="btnNew" class="menu-btn">New Game</button>
+        <button id="btnLoad" class="menu-btn">Load Game</button>
+        <button id="btnOptions" class="menu-btn">Options</button>
+        <div id="saveInfo" class="save-info"></div>
+      </div>
+      <div class="version" id="versionText"></div>
+    </div>
+    <script>WV.fill();</script><!-- puts the logo pictures in place -->
+    <button id="adminBtn" class="hidden" title="Admin beta test">β</button>
+
+    <!-- HUD -->
+    <div id="hud" class="hidden"></div><!-- filled in by Status.html -->
+    <div id="adminTag" class="hidden">ADMIN TEST · ` panel</div>
+    <div id="fps" class="hidden"></div>
+    <div id="toast"></div>
+    <div id="zoneTitle"></div>
+
+    <!-- Pause -->
+    <div id="pause" class="screen dim hidden">
+      <div class="panel">
+        <div class="panel-title">Paused</div>
+        <button id="btnResume" class="menu-btn">Resume</button>
+        <button id="btnMute" class="menu-btn">Sound: On</button>
+        <button id="btnPauseOptions" class="menu-btn">Options</button>
+        <button id="btnQuit" class="menu-btn">Quit to Title</button>
+        <div class="controls-help" id="controlsHelp"></div>
+      </div>
+    </div>
+
+    <!-- Options: rebind controls -->
+    <div id="options" class="screen dim hidden">
+      <div class="panel options-panel">
+        <div class="panel-title">Options</div>
+        <div class="options-sub">Controls — click a key, then press the new one.<br>Esc cancels · Backspace clears the slot</div>
+        <div id="keyList"></div>
+        <div class="options-row">
+          <button id="btnKeysReset" class="menu-btn">Reset to defaults</button>
+          <button id="btnOptionsBack" class="menu-btn">Back</button>
+        </div>
+        <div class="options-sub">Gamepad: A jump · X attack · RB throw · B dash · Y mount · Start pause</div>
+      </div>
+    </div>
+
+    <!-- Generic modal -->
+    <div id="modal" class="screen dim hidden">
+      <div class="panel">
+        <div id="modalText"></div>
+        <div id="modalButtons"></div>
+      </div>
+    </div>
+
+    <!-- Admin panel -->
+    <div id="adminPanel" class="hidden"></div>
+
+    <!-- Touch controls -->
+    <div id="touch" class="hidden">
+      <div class="pad-left">
+        <button data-k="jump" class="up-btn" aria-label="Jump"></button><button data-k="left" aria-label="Left">◀&#xFE0E;</button><button data-k="down" aria-label="Down">▼&#xFE0E;</button><button data-k="right" aria-label="Right">▶&#xFE0E;</button>
+      </div>
+      <div class="pad-right">
+        <button data-k="mount" class="mount-btn hidden" aria-label="Mount">E</button>
+        <button data-k="slam" class="skill sk-slam" aria-label="Smash ground"></button>
+        <button data-k="dash" class="skill sk-dash" aria-label="Sprint"></button>
+        <button data-k="throw" class="skill sk-throw" aria-label="Throw sword"></button>
+        <button data-k="attack" class="skill sk-attack" aria-label="Attack"></button>
+        <button data-k="jump" class="skill sk-jump" aria-label="Jump"></button>
+      </div>
+      <button data-k="pause" class="pause-btn">II</button>
+    </div>
+  </div>
+
+  <?!= include('Config'); ?>
+  <?!= include('Assets'); ?>
+  <?!= include('Engine'); ?>
+  <?!= include('Levels'); ?>
+  <?!= include('Entities'); ?>
+  <?!= include('UI'); ?>
+  <?!= include('Stick'); ?>
+  <?!= include('World'); ?>
+  <?!= include('Sounds'); ?>
+  <?!= include('Voice'); ?>
+  <?!= include('Backdrop'); ?>
+  <?!= include('StageArt'); ?>
+  <?!= include('Status'); ?>
+  <?!= include('Game'); ?>
+  <?!= include('PrologueArt'); ?>
+  <?!= include('FallArt'); ?>
+  <?!= include('WakingArt'); ?>
+  <?!= include('ChaseArt'); ?>
+  <?!= include('Effects'); ?>
+  <?!= include('Prologue'); ?>
+  <?!= include('Home'); ?>
+  <?!= include('Music'); ?>
+  <?!= include('Chapters'); ?>
+</body>
+</html>

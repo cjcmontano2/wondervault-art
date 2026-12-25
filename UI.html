@@ -1,0 +1,449 @@
+<script>
+/* =====================================================================
+   UI.html — title menu, HUD, pause, modal, admin beta-test panel, touch.
+   All DOM; the game canvas never draws UI text.
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+  const $ = (id) => document.getElementById(id);
+  G.session = { admin: false, playing: false, paused: false };
+  G.adminFlags = { god: false, infinite: false, hitboxes: false, fps: false };
+  const CONFIG_DEFAULTS = JSON.parse(JSON.stringify(G.CONFIG));
+
+  const UI = {};
+
+  /* ---------- loading ---------- */
+  UI.loadProgress = (p) => { $('loadBar').style.width = Math.round(p * 100) + '%'; };
+  UI.loadDone = () => $('loading').classList.add('hidden');
+
+  /* ---------- title ---------- */
+  function fmtTime(s) { s = Math.floor(s || 0); return Math.floor(s / 60) + 'm ' + (s % 60) + 's'; }
+  function saveSummary(sv) {
+    const room = (G.ROOMS[sv.spawnRoom] || {}).short || sv.spawnRoom;
+    return room + ' · ' + ((sv.shards || 0) + sv.fragments.length * G.CONFIG.wonder.bigFragmentValue) + ' fragments · ' + fmtTime(sv.playTime);
+  }
+  UI.showTitle = function () {
+    G.session.playing = false; G.session.paused = false;
+    ['hud', 'pause', 'options', 'adminPanel', 'adminTag', 'fps', 'touch', 'modal'].forEach((id) => $(id).classList.add('hidden'));
+    $('title').classList.remove('hidden');
+    $('versionText').textContent = 'v' + G.VERSION + ' · grey-box prototype';
+    const sv = G.Save.load(false);
+    $('btnLoad').disabled = !sv;
+    $('saveInfo').textContent = sv ? saveSummary(sv) : 'No saved game yet';
+    if (G.util.isAppsScript()) $('adminBtn').classList.remove('hidden');
+    setTimeout(() => $('btnNew').focus(), 50);
+  };
+  UI.hideTitle = function () { $('title').classList.add('hidden'); $('adminBtn').classList.add('hidden'); };
+
+  $('btnNew').onclick = () => {
+    G.Audio.unlock(); G.Audio.play('menu');
+    if (G.Save.load(false)) {
+      UI.modal('Start a new game?<br><small>Your current save will be erased.</small>', [
+        { label: 'Start fresh', fn: () => { G.Save.clear(false); G.startGame({ admin: false, load: false }); } },
+        { label: 'Cancel' }
+      ]);
+    } else G.startGame({ admin: false, load: false });
+  };
+  $('btnLoad').onclick = () => { G.Audio.unlock(); G.Audio.play('menu'); G.startGame({ admin: false, load: true }); };
+
+  /* ---------- admin login (server-checked email) ---------- */
+  $('adminBtn').onclick = () => {
+    G.Audio.unlock();
+    if (!G.util.isAppsScript()) return;
+    UI.modal('Checking admin access…', []);
+    google.script.run
+      .withSuccessHandler((res) => {
+        if (res && res.ok) {
+          const sv = G.Save.load(true);
+          const btns = [{ label: 'New test run', fn: () => { G.Save.clear(true); G.startGame({ admin: true, load: false }); } }];
+          if (sv) btns.push({ label: 'Continue test run', fn: () => G.startGame({ admin: true, load: true }) });
+          btns.push({ label: 'Cancel' });
+          UI.modal('Admin beta test<br><small>Signed in as ' + res.email + '. Test runs use their own save slot.</small>', btns);
+        } else {
+          UI.modal('Admin tools are for the studio account only.<br><small>' +
+            (res && res.email ? 'Signed in as ' + res.email : 'Not signed in (or your email is hidden by this deployment)') + '</small>',
+            [{ label: 'OK' }]);
+        }
+      })
+      .withFailureHandler((err) => UI.modal('Could not check admin access.<br><small>' + (err && err.message ? err.message : err) + '</small>', [{ label: 'OK' }]))
+      .checkAdmin();
+  };
+
+  /* ---------- modal ---------- */
+  UI.modal = function (html, buttons) {
+    $('modalText').innerHTML = html;
+    const box = $('modalButtons'); box.innerHTML = '';
+    (buttons || []).forEach((b) => {
+      const el = document.createElement('button');
+      el.className = 'menu-btn'; el.textContent = b.label;
+      el.onclick = () => { UI.closeModal(); if (b.fn) b.fn(); };
+      box.appendChild(el);
+    });
+    $('modal').classList.remove('hidden');
+    const first = box.querySelector('button'); if (first) first.focus();
+  };
+  UI.closeModal = () => $('modal').classList.add('hidden');
+
+  /* ---------- HUD ---------- */
+  UI.showHUD = function () {
+    $('hud').classList.remove('hidden');
+    // the frame itself lives in Status.html
+    if ('ontouchstart' in window || navigator.maxTouchPoints > 0) $('touch').classList.remove('hidden');
+    UI.updateHUD();
+  };
+  UI.updateHUD = function () {
+    const st = G.state; if (!st) return;
+    // the health bar, gems and fragment count are drawn by Status.html and World.html
+  };
+  let toastTimer = null;
+  UI.toast = function (text, ms) {
+    const t = $('toast'); t.textContent = text; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms || 1800);
+  };
+  let zoneTimer = null;
+  UI.zoneTitle = function (text) {
+    const z = $('zoneTitle'); z.textContent = text; z.classList.add('show');
+    clearTimeout(zoneTimer); zoneTimer = setTimeout(() => z.classList.remove('show'), 2200);
+  };
+
+  /* ---------- pause ---------- */
+  UI.pause = function () {
+    if (!G.session.playing || G.session.paused) return;
+    const play = G.game.scene.getScene('Play');
+    if (!play || !play.sys.isActive()) return;
+    G.session.paused = true;
+    G.game.scene.pause('Play');
+    $('btnMute').textContent = 'Sound: ' + (G.Audio.muted ? 'Off' : 'On');
+    UI.updateControlsHelp();
+    $('pause').classList.remove('hidden');
+    $('btnResume').focus();
+  };
+  UI.resume = function () {
+    if (!G.session.paused) return;
+    if (!$('options').classList.contains('hidden')) UI.closeOptions();
+    G.session.paused = false;
+    $('pause').classList.add('hidden');
+    G.Input.clear();
+    G.game.scene.resume('Play');
+  };
+  $('btnResume').onclick = UI.resume;
+  $('btnMute').onclick = () => { G.Audio.setMuted(!G.Audio.muted); $('btnMute').textContent = 'Sound: ' + (G.Audio.muted ? 'Off' : 'On'); };
+  $('btnQuit').onclick = () => {
+    UI.modal('Quit to the title screen?<br><small>Progress since your last Hearthstone will be lost.</small>', [
+      { label: 'Quit', fn: () => G.quitToTitle() }, { label: 'Keep playing' }
+    ]);
+  };
+  document.addEventListener('visibilitychange', () => { if (document.hidden) UI.pause(); });
+
+  /* ---------- keyboard commands that work even while paused ---------- */
+  G.onKeyCommand = function (code) {
+    const I = G.Input;
+    if (!$('options').classList.contains('hidden')) {           // Options open: Esc / pause key goes back
+      if (code === 'Escape' || I.is(code, 'pause')) UI.closeOptions();
+      return;
+    }
+    if (I.is(code, 'pause')) {
+      if (!$('modal').classList.contains('hidden')) return;
+      if (G.session.paused) UI.resume(); else UI.pause();
+    } else if (I.is(code, 'mute')) {
+      G.Audio.setMuted(!G.Audio.muted); if (G.session.playing) UI.toast(G.Audio.muted ? 'Sound off' : 'Sound on', 900);
+    } else if (code === 'Backquote') {
+      if (G.session.admin && G.session.playing) $('adminPanel').classList.toggle('hidden');
+    }
+  };
+
+  /* ---------- Options: rebind controls ---------- */
+  const ACTION_LABELS = {
+    left: 'Move left', right: 'Move right', up: 'Up', down: 'Down / aim down', jump: 'Jump',
+    attack: 'Attack (2-hit combo)', throw: 'Throw Selvaris', dash: 'Dash', mount: 'Mount / dismount',
+    pause: 'Pause', mute: 'Mute'
+  };
+  let optionsFrom = null;
+  // Move combos shown under the rebindable keys (they follow whatever Down / Attack / Jump are bound to)
+  function renderKeyList() { renderKeyListBase(); addComboRows($('keyList')); }
+  function addComboRows(list) {
+    const K = G.Input.keys, n = G.Input.keyName;
+    const combo = (a, b, slot) => (K[a][slot] && K[b][slot] ? n(K[a][slot]) + ' + ' + n(K[b][slot]) : '—');
+    [['Gauntlet Slam (smash)', 'down', 'attack'], ['Air Stab', 'jump', 'attack']].forEach(([label, a, b]) => {
+      const lab = document.createElement('div'); lab.className = 'act'; lab.textContent = label;
+      list.appendChild(lab);
+      [0, 1].forEach((slot) => {
+        const box = document.createElement('button'); box.className = 'key-btn'; box.disabled = true;
+        box.style.opacity = '0.75'; box.style.cursor = 'default'; box.title = 'Hold the first key, then press the second';
+        box.textContent = combo(a, b, slot);
+        list.appendChild(box);
+      });
+    });
+  }
+  function renderKeyListBase() {
+    const list = $('keyList'); list.innerHTML = '';
+    G.Input.REBINDABLE.forEach((a) => {
+      const lab = document.createElement('div'); lab.className = 'act'; lab.textContent = ACTION_LABELS[a] || a;
+      list.appendChild(lab);
+      [0, 1].forEach((slot) => {
+        const b = document.createElement('button'); b.className = 'key-btn';
+        b.textContent = G.Input.keyName(G.Input.keys[a][slot]);
+        b.onclick = () => listen(b, a, slot);
+        list.appendChild(b);
+      });
+    });
+  }
+  function listen(btn, action, slot) {
+    G.Audio.unlock();
+    document.querySelectorAll('.key-btn.listening').forEach((x) => x.classList.remove('listening'));
+    btn.classList.add('listening'); btn.textContent = 'press a key…';
+    G.Input.capture = (code) => {
+      G.Input.capture = null;
+      if (code === 'Escape') { renderKeyList(); return; }                     // cancel
+      if (code === 'Backquote') { UI.toast('That key is reserved for the admin panel', 1500); renderKeyList(); return; }
+      if (code === 'Backspace' || code === 'Delete') G.Input.bind(action, slot, null);
+      else G.Input.bind(action, slot, code);
+      G.Audio.play('menu');
+      renderKeyList();
+    };
+  }
+  UI.openOptions = function (from) {
+    optionsFrom = from;
+    $(from).classList.add('hidden');
+    if (from === 'title') $('adminBtn').classList.add('hidden');
+    renderKeyList();
+    $('options').classList.remove('hidden');
+    $('btnOptionsBack').focus();
+  };
+  UI.closeOptions = function () {
+    G.Input.capture = null;
+    $('options').classList.add('hidden');
+    G.Input.clear();
+    if (optionsFrom === 'title') { $('title').classList.remove('hidden'); if (G.util.isAppsScript()) $('adminBtn').classList.remove('hidden'); $('btnOptions').focus(); }
+    else if (optionsFrom === 'pause' && G.session.paused) { UI.updateControlsHelp(); $('pause').classList.remove('hidden'); $('btnResume').focus(); }
+    optionsFrom = null;
+  };
+  UI.updateControlsHelp = function () {
+    const k = G.Input.keysFor;
+    $('controlsHelp').innerHTML =
+      'Move: ' + k('left') + ' · ' + k('right') + ' · Jump: ' + k('jump') + ' · Dash: ' + k('dash') + '<br>' +
+      'Attack: ' + k('attack') + ' · Throw: ' + k('throw') + ' · Mount: ' + k('mount') + '<br>' +
+      k('down') + ' + ' + k('attack') + ': Gauntlet Slam · ' + k('jump') + ' then ' + k('attack') + ': Air Stab · ' + k('jump') + ' in the air: Double Jump · ' + k('down') + ' + Jump: drop through<br>' +
+      'Pause: ' + k('pause') + ' · Mute: ' + k('mute');
+  };
+  $('btnOptions').onclick = () => { G.Audio.unlock(); G.Audio.play('menu'); UI.openOptions('title'); };
+  $('btnPauseOptions').onclick = () => { G.Audio.play('menu'); UI.openOptions('pause'); };
+  $('btnOptionsBack').onclick = () => { G.Audio.play('menu'); UI.closeOptions(); };
+  $('btnKeysReset').onclick = () => { G.Input.resetKeys(); renderKeyList(); UI.toast('Controls reset to defaults', 1400); };
+
+  /* ---------- touch controls ---------- */
+  document.querySelectorAll('#touch button').forEach((btn) => {
+    const k = btn.dataset.k; let unlit = null, litAt = 0; // the glow stays on for at least 0.2 s, so quick taps show it
+    const on = (e) => { e.preventDefault(); G.Audio.unlock(); if (k === 'pause') { UI.pause(); return; } G.Input.setTouch(k, true); clearTimeout(unlit); litAt = Date.now(); btn.classList.add('active'); };
+    const off = (e) => { e.preventDefault(); G.Input.setTouch(k, false); clearTimeout(unlit); unlit = setTimeout(() => btn.classList.remove('active'), Math.max(0, 200 - (Date.now() - litAt))); };
+    btn.addEventListener('pointerdown', on);
+    btn.addEventListener('pointerup', off);
+    btn.addEventListener('pointercancel', off);
+    btn.addEventListener('pointerleave', off);
+  });
+
+  // v0.2.66: the mount button only shows when a Courser is right next to Cymon, or while he rides (to get off)
+  setInterval(() => {
+    const play = G.game && G.session.playing && G.game.scene.getScene('Play');
+    const p = play && play.player, c = play && play.courserEnt, b = p && p.body;
+    const near = !!(b && (p.mounted || (c && c.active && Math.abs(c.x - b.center.x) < 60 && Math.abs(c.y - b.bottom) < 50)));
+    document.querySelector('#touch .mount-btn').classList.toggle('hidden', !near);
+  }, 150);
+  /* ---------- admin beta-test panel ---------- */
+  const SLIDERS = [
+    ['player', 'runSpeed', 60, 300, 5], ['player', 'accelGround', 200, 2000, 50], ['player', 'decelGround', 200, 2000, 50],
+    ['player', 'airControl', 0.3, 1, 0.05], ['player', 'jumpVelocity', 200, 500, 5], ['player', 'jumpSpeedBonus', 0, 120, 5],
+    ['player', 'gravityRise', 300, 2000, 25], ['player', 'gravityFall', 600, 3500, 50], ['player', 'maxFall', 200, 800, 10],
+    ['player', 'coyoteTime', 0, 0.25, 0.01], ['player', 'jumpBuffer', 0, 0.3, 0.01], ['player', 'dashSpeed', 150, 500, 10],
+    ['drift', 'decelMul', 0.05, 1, 0.05], ['courser', 'speedMul', 1, 2, 0.05]
+  ];
+  UI.buildAdminPanel = function () {
+    const p = $('adminPanel');
+    let html = '<h4>CHEATS</h4>' +
+      '<label><input type="checkbox" data-flag="god"> God mode (no damage)</label>' +
+      '<label><input type="checkbox" data-flag="infinite"> Infinite hearts</label>' +
+      '<button id="admHeal">Full hearts</button>' +
+      '<h4>DEBUG</h4>' +
+      '<label><input type="checkbox" data-flag="hitboxes"> Show hitboxes</label>' +
+      '<label><input type="checkbox" data-flag="fps"> Show FPS</label>' +
+      '<label><input type="checkbox" data-flag="touch"> Show phone buttons</label>' +
+      '<h4>TELEPORT</h4><select id="admTp" style="width:100%"></select><br><button id="admGo">Go</button>' +
+      '<h4>FEEL SLIDERS</h4><div id="admSliders"></div>' +
+      '<button id="admReset">Reset sliders</button><button id="admCopy">Copy CONFIG</button>' +
+      '<textarea id="admOut" class="hidden" readonly></textarea>' +
+      '<h4>SAVE</h4><button id="admErase">Erase admin save</button>';
+    p.innerHTML = html;
+
+    p.querySelectorAll('input[data-flag]').forEach((cb) => {
+      cb.checked = !!G.adminFlags[cb.dataset.flag];
+      cb.onchange = () => {
+        G.adminFlags[cb.dataset.flag] = cb.checked;
+        $('fps').classList.toggle('hidden', !G.adminFlags.fps);
+        if (cb.dataset.flag === 'touch') { $('touch').classList.toggle('hidden', !cb.checked); UI.refit(); } // try the phone layout on a computer
+      };
+    });
+
+    $('admHeal').onclick = () => { G.state.hp = G.CONFIG.hearts.max; UI.updateHUD(); };
+
+    const sel = $('admTp');
+    G.listTeleports().forEach((t, i) => { const o = document.createElement('option'); o.value = i; o.textContent = t.label; sel.appendChild(o); });
+    $('admGo').onclick = () => {
+      const t = G.listTeleports()[Number(sel.value)];
+      const play = G.game.scene.getScene('Play');
+      if (t && play && G.session.playing) { if (G.session.paused) UI.resume(); play.teleport(t.room, t.x, t.y); }
+    };
+
+    const box = $('admSliders');
+    SLIDERS.forEach(([grp, key, min, max, step]) => {
+      const wrap = document.createElement('div'); wrap.className = 'slider';
+      const val = G.CONFIG[grp][key];
+      wrap.innerHTML = '<div><span>' + grp + '.' + key + '</span><b>' + val + '</b></div>' +
+        '<input type="range" min="' + min + '" max="' + max + '" step="' + step + '" value="' + val + '">';
+      const input = wrap.querySelector('input'), label = wrap.querySelector('b');
+      input.oninput = () => { G.CONFIG[grp][key] = Number(input.value); label.textContent = input.value; };
+      input.dataset.grp = grp; input.dataset.key = key;
+      box.appendChild(wrap);
+    });
+    $('admReset').onclick = () => {
+      box.querySelectorAll('input').forEach((inp) => {
+        const v = CONFIG_DEFAULTS[inp.dataset.grp][inp.dataset.key];
+        G.CONFIG[inp.dataset.grp][inp.dataset.key] = v; inp.value = v;
+        inp.parentNode.querySelector('b').textContent = v;
+      });
+    };
+    $('admCopy').onclick = () => {
+      const out = $('admOut');
+      const txt = JSON.stringify({ player: G.CONFIG.player, drift: G.CONFIG.drift, courser: G.CONFIG.courser }, null, 2);
+      out.value = txt; out.classList.remove('hidden'); out.select();
+      try { if (navigator.clipboard) navigator.clipboard.writeText(txt).catch(() => {}); document.execCommand('copy'); } catch (e) { /* select fallback */ }
+      UI.toast('CONFIG copied — paste it to Claude or into Config.html', 2500);
+    };
+    $('admErase').onclick = () => { G.Save.clear(true); UI.toast('Admin save erased', 1500); };
+  };
+  UI.enterAdmin = function () {
+    $('adminTag').classList.remove('hidden');
+    UI.buildAdminPanel();
+    $('adminPanel').classList.remove('hidden');
+  };
+  UI.setFps = (v) => { $('fps').textContent = v + ' fps'; };
+
+  G.UI = UI;
+})();
+/* v0.2.64 — full screen button (title, pause menu, touch controls) and no long-press selection on phones. */
+(function () {
+  const G = window.GAME, UI = G.UI, $ = (id) => document.getElementById(id), root = document.documentElement;
+  /* ---- no long-press menus, text selection or "select all" while playing ---- */
+  const typing = (t) => t && t.closest && t.closest('input, textarea, select');
+  ['contextmenu', 'selectstart', 'dragstart'].forEach((n) => document.addEventListener(n, (e) => { if (!typing(e.target)) e.preventDefault(); }));
+  const pad = $('touch');
+  ['touchstart', 'touchmove', 'touchend'].forEach((n) => pad.addEventListener(n, (e) => { if (e.cancelable) e.preventDefault(); }, { passive: false }));
+  /* ---- full screen ---- */
+  // Apps Script puts the game in a frame inside a frame; when allowed, that frame can go full screen instead
+  let frame = null; try { frame = window.frameElement; } catch (e) { /* not reachable: use the page itself */ }
+  const docs = [document]; if (frame) docs.push(frame.ownerDocument);
+  const fullDoc = () => docs.find((d) => d.fullscreenElement || d.webkitFullscreenElement);
+  const isFull = () => !!fullDoc();
+  const reasons = []; // why the browser said no (shown in the console)
+
+
+  const standalone = navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
+  const help = () => UI.modal('This browser does not let games go full screen from a button.<br><small>On iPhone: tap Share, then "Add to Home Screen", and open the game from its new icon.' + (reasons.length ? '<br><span style="opacity:.55">(' + reasons.join(' · ') + ')</span>' : '') + '</small>', [{ label: 'OK' }]);
+  UI.toggleFullscreen = async function () {
+    G.Audio.unlock();
+
+    try {
+      const now = fullDoc(); if (now) { await (now.exitFullscreen || now.webkitExitFullscreen).call(now); return; }
+      let ok = false; reasons.length = 0;
+      for (const el of [root, frame]) {
+        if (ok || !el) continue;
+        try { await (el.requestFullscreen || el.webkitRequestFullscreen).call(el, { navigationUI: 'hide' }); ok = true; }
+        catch (e) { reasons.push((el === root ? 'page: ' : 'frame: ') + e.message); }
+      }
+      if (!ok) { console.warn('Wondervault full screen refused', 'enabled=' + document.fullscreenEnabled, reasons.join(' | ')); help(); return; }
+      try { await screen.orientation.lock('landscape'); } catch (e) { /* not every phone can lock rotation */ }
+    } catch (e) { help(); }
+  };
+  const btns = [];
+  const label = () => btns.forEach((b) => { b.textContent = b.dataset.small ? '⛶' : 'Full screen: ' + (isFull() ? 'On' : 'Off'); });
+  if (!standalone) {
+    [['btnOptions'], ['btnPauseOptions']].forEach(([after]) => {
+      const b = document.createElement('button'); b.className = 'menu-btn';
+      b.onclick = () => { G.Audio.play('menu'); UI.toggleFullscreen(); };
+      $(after).insertAdjacentElement('afterend', b); btns.push(b);
+    });
+    const s = document.createElement('button'); s.className = 'full-btn'; s.dataset.small = '1'; s.setAttribute('aria-label', 'Full screen');
+    s.addEventListener('pointerup', (e) => { e.preventDefault(); UI.toggleFullscreen(); });
+    pad.appendChild(s); btns.push(s);
+    label();
+  }
+  /* ---- after going full screen or turning the phone, fit the view to the new screen shape ---- */
+  let pending = false;
+  const redraw = () => { // rebuild the scene at the new size, with Cymon on his last safe spot
+    pending = false;
+    const title = G.game.scene.getScene('Title'), play = G.game.scene.getScene('Play');
+    if (!G.session.playing) { if (title && title.sys.isActive()) title.scene.restart(); return; }
+    if (!play || !play.player || play.rd.room.boss || play.transitioning || play.player.state === 'dead') return;
+    const p = play.player, at = p.lastSafe || { x: p.body.center.x, y: p.body.bottom };
+    play.scene.restart({ room: play.rd.key, x: at.x, y: at.y, quiet: true });
+  };
+  /* ---- phone layouts (v0.2.67): sideways the game fills the screen; upright it sits in Cyrus's portrait design ---- */
+  UI.isPhone = () => 'ontouchstart' in window || navigator.maxTouchPoints > 0 || !!(G.adminFlags && G.adminFlags.touch);
+  UI.layout = function () { // places everything, and returns how wide the view should be (in game px)
+    const W = window.innerWidth, H = Math.max(1, window.innerHeight), phone = UI.isPhone(), up = phone && H > W * 1.1, b = document.body;
+    b.classList.toggle('ui-portrait', up); b.classList.toggle('ui-land', phone && !up);
+    const h = G.CONFIG.view.height;
+    if (!up) return Math.round(Phaser.Math.Clamp(h * W / H, 640, 960));
+    const room = 104, s = Math.min(W / 1206, (H - room - 10) / 1692); // 1206 = his design's width; 1692 = game top to the lowest button
+    const top = Math.max(room, (H - 1692 * s) * 0.557);
+    b.style.setProperty('--s', s + 'px'); b.style.setProperty('--x', (W - 1206 * s) / 2 + 'px'); b.style.setProperty('--y', top - 518 * s + 'px');
+    return Math.round(h * 1093 / 781);
+  };
+  /* ---- upright, the four arrows work as one pad: slide the thumb between them, corners press two (run + jump) ---- */
+  (function () {
+    const area = document.querySelector('#touch .pad-left'), held = {}, unlit = {}; let id = null;
+    const upright = () => document.body.classList.contains('ui-portrait'), sideways = () => document.body.classList.contains('ui-land');
+    const press = (list) => ['jump', 'left', 'down', 'right'].forEach((k) => {
+      const want = list.includes(k); if (want === !!held[k]) return;
+      held[k] = want; G.Input.setTouch(k, want);
+      const btn = area.querySelector('[data-k="' + k + '"]'); clearTimeout(unlit[k]);
+      if (want) btn.classList.add('active'); else unlit[k] = setTimeout(() => btn.classList.remove('active'), 200);
+    });
+    const aim = (e) => {
+      const shown = ['left', 'down', 'right'].filter((k) => area.querySelector('[data-k="' + k + '"]').getClientRects().length); // some stages hide arrows that do nothing there
+      if (sideways() || shown.length < 3) { // arrows in a row: the one nearest the thumb is pressed, so sliding works and near misses count
+        let best = null, near = 1e9; shown.forEach((k) => { const b = area.querySelector('[data-k="' + k + '"]').getBoundingClientRect(), d = Math.abs(e.clientX - (b.left + b.right) / 2); if (d < near) { near = d; best = k; } });
+        press(best ? [best] : []); return;
+      }
+      const l = area.querySelector('[data-k="left"]').getBoundingClientRect(), r = area.querySelector('[data-k="right"]').getBoundingClientRect();
+      const dx = e.clientX - (l.left + r.right) / 2, dy = e.clientY - (l.top + l.bottom) / 2, far = Math.hypot(dx, dy);
+      if (far < l.width * 0.2) return; // the very middle keeps whatever is pressed
+      const cx = dx / far, cy = dy / far, out = [];
+      if (cx < -0.38) out.push('left'); if (cx > 0.38) out.push('right'); if (cy < -0.38) out.push('jump'); if (cy > 0.38) out.push('down');
+      press(out);
+    };
+    const take = (n, fn) => area.addEventListener(n, (e) => { if (!upright() && !sideways() && id === null) return; e.preventDefault(); e.stopPropagation(); fn(e); }, true);
+    const end = (e) => { if (e.pointerId === id) { id = null; press([]); } };
+    take('pointerdown', (e) => { if (id !== null) return; G.Audio.unlock(); id = e.pointerId; try { area.setPointerCapture(id); } catch (x) { /* fine without */ } aim(e); });
+    take('pointermove', (e) => { if (e.pointerId === id) aim(e); });
+    take('pointerup', end); take('pointercancel', end); take('pointerleave', () => {});
+  })();
+  const refit = () => {
+    label();
+    if (!G.game || !G.game.scale) return;
+    const v = G.CONFIG.view, w = UI.layout();
+    G.game.scale.getParentBounds();
+    if (Math.abs(w - v.width) < 8) { G.game.scale.refresh(); return; }
+    v.width = w; G.game.scale.setGameSize(v.width * v.zoom, v.height * v.zoom);
+    if (G.session.paused) pending = true; else redraw();
+  };
+  let timer = null;
+  const later = () => { label(); clearTimeout(timer); timer = setTimeout(refit, 350); };
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach((n) => docs.forEach((d) => d.addEventListener(n, later)));
+  window.addEventListener('orientationchange', later);
+  window.addEventListener('resize', () => { if (UI.isPhone()) later(); }); // longer or shorter screen: show more or less of the map
+  UI.refit = refit;
+  const resume = UI.resume;
+  UI.resume = function () { resume.apply(this, arguments); if (pending && !G.session.paused) redraw(); };
+  $('btnResume').onclick = UI.resume;
+})();
+</script>

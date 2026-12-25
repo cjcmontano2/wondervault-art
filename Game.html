@@ -1,0 +1,833 @@
+<script>
+/* =====================================================================
+   Game.html — scenes and game flow.
+   VERSION 0.2.67 — World 1 vertical slice
+   CHANGELOG
+     0.2.67 — Phones: smaller corner buttons sideways, and the view is as long as the phone; new upright layout from his design (arrows work as one pad, up = jump), his pause button; dark status bar.
+     0.2.66 — Phone controls use Cyrus's painted buttons (attack, throw, smash, sprint, jump) in his layout; they glow when pressed; the smash has its own one-tap button; the mount button shows only near the Courser. Admin panel: Show phone buttons.
+     0.2.65 — Cymon's feet stay planted on moving slabs, the lift and crumbling rocks (no hovering); his idle is slower and stepped for a retro-game feel (CONFIG.player.idleFps / idleStep).
+     0.2.64 — The Root Cellars (1-2) rebuilt from Cyrus's stage design: his art, light and fog; sliding slabs, a lift up the tall pillar, crumbling rocks, two checkpoints; old dead Wondercasts on the ground. Full screen button (title, pause, touch); long-press select switched off on phones.
+     0.2.63 — The Drifts: every Glimmling walks back and forth along the stretch of floor it stands on (measured once; ends at tall steps, drops or water), so none flicker or get stuck.
+     0.2.62 — Glimmlings walk on thin floating ledges (no more rapid left-right flicker); the stomped Glimmling sits on the floor; water sits under the soil and floor art so the banks cover its edges.
+     0.2.61 — The Drifts: platforms are solid all the way down (no sinking under walls and gates); Glimmlings walk over small bumps and dips, and lie squashed under their helmet when stomped; our translucent water is back, fitted exactly to the painted pools; the treasure under the breakable floor waits until the floor is broken.
+     0.2.60 — The Drifts: Shellcrawlers stay glued to the floor (no hovering/jitter); slam the stone floor over the trench to drop into a pocket with treasure, a heart and mana; water drawn exactly as painted; Cymon can no longer end up under the floor when coming back through the exit. New map letter j = heart pickup.
+     0.2.59 — The Drifts: Cyrus's light from above (soft, feathered shimmering glow), cloud puffs and ground fog layers added.
+     0.2.58 — The Drifts: Wondercasts, Emberflies and Nazari ghost-eels raised 2 tiles (32 px).
+     0.2.57 — The Drifts (1-1) revised from Cyrus's new stage update: new land/platform/prop art, walkable surfaces traced from his platform layer, creatures, Wondercasts, checkpoint and exit from his markers, a secret ledge with two Wonder Fragments.
+     0.2.56 — The Drifts (1-1) rebuilt from Cyrus's stage designer: his land/platform/prop art over our cave background, original camera zoom (cave space above), exact traced floors, our water in his pools, Wondercasts and creatures re-placed; Cymon drops in from above.
+     0.2.55 — Brighter play area with a dark ombre frame at the screen edges; much less fog; smaller, lower floor fog.
+     0.2.54 — New sword sounds: fast swish, sharp shing and heavy cleave for the 3 combo hits, spinning throw, ringing steel-on-armour hits, heavier slam, stone-hall echo.
+     0.2.53 — Cymon's feet sink a little into the ground's top edge on every stage (CONFIG.player.footSink).
+     0.2.52 — Lower floor fog, much less thin fog and screen-edge darkening; floating Wondercasts glow brighter; flying critters glow in their own colour.
+     0.2.51 — New atmosphere look: blue-teal shadows, cool light shafts, warm amber glow on Cymon, thick ground fog hugging the floors with rolling puffs, fireflies; colours tuned to the teal stone, moss and gold.
+     0.2.50 — Atmosphere on every stage (darkness/light, edges, colour wash, drifting fog, dust, spores, drips); Stair Down: ferns no longer count as ground.
+     0.2.49 — Atmosphere much lighter (darkness, edges, colour wash, background); new drifting fog banks.
+     0.2.48 — Background back on painted stages (darker); underground atmosphere: light around Cymon in breathing darkness, vignette, cold colour wash, low mist, dust, glowing spores, water drips. Tune in CONFIG.atmosphere.
+     0.2.47 — Painted stages show only their painting: the forest backdrop, mist, fog and foreground silhouette are switched off there.
+     0.2.46 — Stair Down repainted: new layout; the exit is down the dirt hole under a breakable cracked slab (slam it); already broken when you come back up from The Drifts.
+     0.2.45 — Stair Down: ferns, hanging roots and vines are background (not floor); new floor traced from the stone only; feet snap to the stone's top edge.
+     0.2.44 — Painted stages: Cymon's feet follow the painted ground (no floating or sinking between tile rows).
+     0.2.43 — New 60-frame idle for Cymon (10 x 6 sheets, right- and left-facing), feet locked in place.
+     0.2.42 — Stair Down uses the painted terrain (StageArt.html) with a new layout traced from it (66 x 28 tiles); secret pocket under the cracked slab.
+     0.2.41 — Fix: the new idle showed only a quarter of Cymon (its sheet used 192 px frames; the game slices sheets at 96 px). Sheets re-made at 96 px frames.
+     0.2.40 — New 120-frame idle for Cymon (separate right- and left-facing sheets), played straight through at 24 frames/s with his feet locked in place.
+     0.2.39 — Mossy floating stone slabs for one-way ledges and moving slabs; Oddlands Chronicles logo on the title (the shard in the A glows under the cursor); boss den's extra Wondercast pile removed.
+     0.2.38 — Game fills the window (view widens to the screen shape); new seamless full-frame foliage silhouette; falling Wondercasts stop glowing; in the boss den a broken cask releases a Shellcrawler instead of shards / hearts.
+     0.2.37 — Environment pass: painted boss-den background, brick walls and soil ground, see-through painted water, drifting fog, moving foreground silhouettes; glowing Wondercasts that flicker before they fall (no pixel sparks); Gorling's soft shadow; HUD top-left, boss health top-right.
+     0.2.36 — Fixed the boss room freezing (Gorling crashed while setting up), Gorling stands on the floor, new air-puff effect on the double jump.
+     0.2.35 — Gorling 20% smaller, standing on the floor with his shadow on the floor (also under his leaps); no red flush before the scream; bigger soundwave with a travelling light and gold sparkles.
+     0.2.34 — Cymon's run drawn 12% larger so his head matches the idle. Gorling redrawn: new idle/leap, scream (rear-up + roar), claw swipe, beaten and follow-me poses; glowing gold soundwave and claw-scratch effects.
+     0.2.33 — Idle plays in a smooth lean-and-blink order (no cross-fade ghosts); attack 1 re-cut without the white edge; new attack 3 overhead slash (combo 1-2-3); new run; new dash (sprint art) with a fading dust puff.
+     0.2.32 — Smoother idle: each frame cross-fades into the next (7 frames/s) instead of stepping like stop-motion.
+     0.2.31 — Attack 2 is the new sword thrust; both attacks trimmed of their trailing stance-hold frames so he snaps back to the ready pose.
+     0.2.30 — Attack 1 uses the new 12-frame sword swing; its first pose (sword raised) is now the ready stance he holds between attacks.
+     0.2.29 — Cymon has a new 12-frame idle with a blink, drawn separately facing right and facing left.
+     0.2.28 — Boss den: dropped shards and hearts fade away after 8 s if not picked up (they blink as time runs out).
+     0.2.27 — Boss-den Wondercasts move like floating lanterns: a slow drift down from the light, a gentle swaying hover, a soft rocking warning, and a slow swaying sink instead of a plunge.
+     0.2.26 — Emberbugs: lit to match the cave (dim from above, warm ember under-light), a small warm light pool instead of a pale halo; the Hoardwisp now crackles with sparks before it spits instead of glowing brighter.
+     0.2.23 — Hoardwisp and Emberfly are now the Emberbug, trailing flickering embers; the Hoardwisp spits glowing fireballs.
+     0.2.22 — Hoardwisp now a Nazari ghost too; its glow and shots are the ghost blue.
+     0.2.21 — Shardwing now wears the Nazari ghost look (smoke trail grows as it swoops); ghost look shared via Ghost helper.
+     0.2.20 The Glimmermoth is now the Nazari ghost-eel: your art, slow ghostly glide, rippling tail, soft mist.
+     0.2.19 Lighting: narrower beams, smaller ceiling glow, and no more long light bar where the beam lands.
+     0.2.18 Wondercasts use your painted cask art (ground, floating, falling and Gorling's hoard).
+     0.2.17 Slaying shout (clip 29) only when Gorling is beaten, not on every monster.
+     0.2.16 No voice on normal attacks; Gauntlet Slam alternates your two new shouts (clips 30/31).
+     0.2.15 Voice trimmed to your takes + hurt/death: no voice on air stab, slam, double jump or landing.
+     0.2.14 Kill shout: Cymon's voice line plays when a monster dies (clip 29).
+     0.2.13 Painted forest-ruins backdrop on every stage except the boss den (Backdrop.html); soft glowing
+            light shafts with dust motes; new voice takes: jump "H-hup", attack "Huh"/"Hah" on press, throw "Hyah!".
+     0.2.12 Cymon's voice (Voice.html): ElevenLabs take cut into 25 clips, played on attack, throw,
+            air stab, slam, jump, double jump, hard landing, hurt and death. Admin panel → VOICE.
+     0.2.11 Boss den Wondercasts fly in through the hole in the ceiling (fly-like wobble).
+            Boss stage title: "Gorling - The Unsated Creature of Greed".
+            Root thorns now work like a fall-out: lose a heart and reappear on the last
+            safe ground before them.
+     0.2.10 Boss den: falling Wondercasts drift down out of the light shaft, hover, then fall.
+            They all fade away when Gorling yields and do not return on later visits.
+     0.2.9  Falling Wondercasts sometimes drop a heart (+1 heart). CONFIG.wonder.dropHeartChance.
+     0.2.8  Boss title: "Gorling — The Unsated Creature of Greed" (intro banner + health bar).
+     0.2.7  Fix: respawn loop with Cymon missing. A checkpoint saved before Gorling's den
+            was shrunk pointed below the new map. Respawns now use the checkpoint door's
+            current spot, and any spawn outside the room or inside a wall is moved to safety.
+     0.2.6  Easier first boss: Gorling has 10 HP, longer warnings, slower lunge, steals 3.
+            Scream is one straight blast in front of him. Smaller den (22 tiles tall),
+            no thorns, a decorative Wondercast hoard mound in the middle.
+     0.2.5  Double jump: press Jump again in the air (CONFIG.doubleJump). Resets on landing;
+            not while riding the Courser (it has its own flutter).
+     0.2.4  Gauntlet Slam (smash) = Down + Attack on the ground too, not just in the air.
+            Options screen now lists the Gauntlet Slam and Air Stab key combos.
+     0.2.3  Floating Wondercasts bob gently (ground ones stay still). Embers hover and
+            flicker. Moving slabs no longer shake (smooth velocity instead of per-frame snapping).
+     0.2.2  Default controls: Throw = C / K, Dash = L-Shift / R-Shift. Gauntlet Slam is
+            now Down + Attack in the air; Air Stab is Attack while jumping.
+     0.2.1  Gate checkpoints: every door you walk through lights a lantern post,
+            becomes your respawn point and autosaves (hearts are not refilled).
+     0.2.0  World 1 vertical slice: Stage 1-2 Root Cellars, 1-3 Shell Stair and the
+            Gorling (Greed) boss in a taller arena. Wondercasts (break for Wonder
+            Fragments), Vault Gate needs 150 fragments, mana for the Selvaris throw,
+            moving slabs, crumbling shells, root thorns, falling Wondercasts,
+            flying monsters (Shardwing, Hoardwisp, Glimmermoth). Gorling becomes a
+            guide who waits by the right door. New code lives in World.html.
+     0.1.5  Sword throw timing: the thrown Selvaris now appears on the frame his
+            hand opens (combo 3, frame 4), right where the blade was in his hand.
+     0.1.4  Holding-the-sword pose is now the last air-stab landing frame
+            (reverse grip, blade low). CONFIG.combat.readyFrame = 42.
+     0.1.3  Holding-the-sword pose is now combo hit 1, frame 4 (blade raised
+            in both hands). Set CONFIG.combat.readyFrame to change it.
+     0.1.2  Thrown Selvaris flies straight (no spin). Keep pressing Attack and
+            Cymon keeps holding the sword between combos (1-2-1-2...); it is
+            unsummoned when he moves, jumps, dashes or is hit.
+     0.1.1  New consistent-size Cymon sprite sheets. Attack is now a 2-hit
+            combo; the Selvaris throw has its own button. Options screen
+            (title + pause) to rebind every control, saved per browser.
+     0.1.0  First playable: Cymon (revised idle) with momentum run, skid,
+            variable jump, coyote time, jump buffer, dash, 3-hit Selvaris
+            combo (3rd hit throws the sword), air stab, Gauntlet Slam
+            (breaks cracked floors), Silkback Courser mount (bolts on hit),
+            Zone 0 + Zone 1 grey-box, Shellcrawler / Emberfly / Rootgrip,
+            embers, Wonder Fragments, Hearthstone saves, New/Load game,
+            admin beta panel (god mode, teleport, hitboxes, FPS, sliders).
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+  const U = G.util;
+  const C = () => G.CONFIG;
+
+  /* -------------------------------------------------------------
+     Placeholder textures — plain shapes and pixels, no art files.
+     ------------------------------------------------------------- */
+  function canvasTex(scene, key, w, h, draw) {
+    if (scene.textures.exists(key)) scene.textures.remove(key);
+    const t = scene.textures.createCanvas(key, w, h);
+    const ctx = t.getContext();
+    ctx.imageSmoothingEnabled = false;
+    draw(ctx, w, h);
+    t.refresh();
+    return t;
+  }
+  const px = (ctx, color, x, y, w, h) => { ctx.fillStyle = color; ctx.fillRect(x, y, w || 1, h || 1); };
+
+  function makeTextures(scene) {
+    const rnd = U.rng(7);
+    // --- tileset: index 0 unused, 1..9 see G.TILE ---
+    canvasTex(scene, 'tiles', 16 * 10, 16, (ctx) => {
+      const T = 16;
+      const stone = (o, top) => {
+        px(ctx, '#262b29', o, 0, T, T);
+        px(ctx, '#2f3532', o, 7, T, 1); px(ctx, '#2f3532', o, 15, T, 1);
+        px(ctx, '#2f3532', o + 5, 0, 1, 7); px(ctx, '#2f3532', o + 12, 8, 1, 7);
+        if (top) { px(ctx, '#6d6a60', o, 0, T, 4); px(ctx, '#3E5540', o, 0, T, 2); px(ctx, '#5E7A52', o + 2, 0, 5, 1); px(ctx, '#5E7A52', o + 10, 1, 4, 1); }
+      };
+      const drift = (o, base, dome, dark, top, topCol) => {
+        px(ctx, base, o, 0, T, T);
+        for (let i = 0; i < 5; i++) {
+          const x = o + Math.floor(rnd() * 13), y = Math.floor(rnd() * 12) + (top ? 3 : 0);
+          px(ctx, dome, x, y, 3, 2); px(ctx, dark, x, y + 2, 3, 1);
+        }
+        if (top) { px(ctx, topCol, o, 0, T, 3); px(ctx, dome, o + 1, 0, 4, 1); px(ctx, dome, o + 9, 0, 5, 1); }
+      };
+      stone(16, false);                                                          // 1 stone
+      stone(32, true);                                                           // 2 stone top
+      drift(48, '#6e5c2a', '#8a7434', '#3e3418', false);                          // 3 old drift
+      drift(64, '#7c6830', '#A8893F', '#3e3418', true, '#A8893F');                // 4 old drift top
+      px(ctx, '#E8731F', 48 + 9, 11); px(ctx, '#E8731F', 64 + 4, 12);            // a few embers deep in old shells
+      drift(80, '#b08f38', '#dcb653', '#7a6427', true, '#e2c25e');                // 5 fresh drift top
+      px(ctx, 'rgba(0,0,0,0)', 96, 0, T, T);                                     // 6 one-way (drawn below)
+      ctx.clearRect(96, 0, T, T);
+      px(ctx, '#C3CBB8', 96, 0, T, 2); px(ctx, '#9FA39B', 97, 2, 14, 2); px(ctx, '#A8893F', 96, 0, T, 1);
+      px(ctx, '#6f6a5c', 99, 4, 10, 1);
+      stone(112, true);                                                          // 7 cracked
+      px(ctx, '#4a4840', 112, 4, T, 12);
+      ctx.fillStyle = '#0c0c0c';
+      [[3, 4], [4, 5], [4, 6], [5, 7], [6, 8], [6, 9], [9, 6], [10, 7], [11, 8], [8, 10], [7, 11], [7, 12], [12, 11], [13, 12]]
+        .forEach(([x, y]) => ctx.fillRect(112 + x, y, 1, 1));
+      px(ctx, '#9FA39B', 128, 0, T, T);                                          // 8 root pillar
+      for (let x = 0; x < T; x += 3) px(ctx, '#7d8179', 128 + x, 0, 1, T);
+      drift(144, '#a88a36', '#d0ab4a', '#6f5b22', false);                         // 9 fresh drift inner
+    });
+    scene.textures.get('tiles').setFilter(Phaser.Textures.FilterMode.NEAREST);
+
+    canvasTex(scene, 'px', 2, 2, (ctx) => px(ctx, '#fff', 0, 0, 2, 2));
+    canvasTex(scene, 'glow', 32, 32, (ctx) => {
+      const g = ctx.createRadialGradient(16, 16, 0, 16, 16, 16);
+      g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.4, 'rgba(255,255,255,.35)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 32, 32);
+    });
+    canvasTex(scene, 'ember', 10, 9, (ctx) => {
+      ctx.fillStyle = '#5f594d'; ctx.beginPath(); ctx.ellipse(5, 5, 5, 4, 0, 0, Math.PI); ctx.fill();
+      px(ctx, '#E8731F', 3, 2, 4, 4); px(ctx, '#FFC07A', 4, 3, 2, 2);
+    });
+    canvasTex(scene, 'fragment', 10, 12, (ctx) => {
+      ctx.fillStyle = '#A8893F'; ctx.beginPath(); ctx.moveTo(5, 0); ctx.lineTo(10, 6); ctx.lineTo(5, 12); ctx.lineTo(0, 6); ctx.fill();
+      ctx.fillStyle = '#F0C24B'; ctx.beginPath(); ctx.moveTo(5, 1); ctx.lineTo(9, 6); ctx.lineTo(5, 11); ctx.lineTo(1, 6); ctx.fill();
+      ctx.fillStyle = '#FFE9A8'; ctx.beginPath(); ctx.moveTo(5, 1); ctx.lineTo(5, 6); ctx.lineTo(1, 6); ctx.fill();
+    });
+    canvasTex(scene, 'shellcrawler', 16, 12, (ctx) => {
+      ctx.fillStyle = '#8a7434'; ctx.beginPath(); ctx.ellipse(8, 9, 7, 7, 0, Math.PI, 0); ctx.fill();
+      px(ctx, '#5b4c22', 1, 8, 14, 2); px(ctx, '#3e3418', 9, 3, 1, 4); px(ctx, '#3e3418', 10, 6, 2, 1);
+      px(ctx, '#A8893F', 4, 3, 4, 1);
+      px(ctx, '#E8731F', 2, 6, 2, 1); px(ctx, '#E8731F', 5, 6, 1, 1);
+      [3, 6, 9, 12].forEach((x) => px(ctx, '#9FA39B', x, 10, 1, 2));
+    });
+    canvasTex(scene, 'shell_flipped', 16, 12, (ctx) => {
+      ctx.fillStyle = '#8a7434'; ctx.beginPath(); ctx.ellipse(8, 4, 7, 7, 0, 0, Math.PI); ctx.fill();
+      px(ctx, '#3e3418', 2, 4, 12, 2); px(ctx, '#E8731F', 7, 5, 2, 1);
+      [3, 6, 9, 12].forEach((x) => px(ctx, '#9FA39B', x, 1, 1, 3));
+    });
+    canvasTex(scene, 'emberfly', 8, 8, (ctx) => {
+      px(ctx, '#E8731F', 2, 2, 4, 4); px(ctx, '#FFD08A', 3, 3, 2, 2);
+      px(ctx, 'rgba(232,115,31,.5)', 1, 3, 1, 2); px(ctx, 'rgba(232,115,31,.5)', 6, 3, 1, 2);
+      px(ctx, 'rgba(232,115,31,.5)', 3, 1, 2, 1); px(ctx, 'rgba(232,115,31,.5)', 3, 6, 2, 1);
+    });
+    canvasTex(scene, 'rootgrip', 8, 36, (ctx) => {
+      px(ctx, '#9FA39B', 2, 0, 4, 26); px(ctx, '#9FA39B', 3, 26, 2, 6);
+      px(ctx, '#7d8179', 3, 0, 1, 30); px(ctx, '#b9bcb2', 2, 8, 4, 2); px(ctx, '#b9bcb2', 2, 18, 4, 2);
+      px(ctx, '#9FA39B', 1, 31, 1, 4); px(ctx, '#9FA39B', 4, 32, 1, 4); px(ctx, '#9FA39B', 6, 31, 1, 4);
+    });
+    canvasTex(scene, 'root_stub', 8, 10, (ctx) => {
+      px(ctx, '#9FA39B', 2, 0, 4, 9); px(ctx, '#7d8179', 3, 0, 1, 9); px(ctx, '#C3CBB8', 2, 8, 4, 2);
+    });
+    canvasTex(scene, 'courser', 34, 30, (ctx) => {
+      [[7, '#e6dcc6'], [11, '#EDE3CF'], [21, '#e6dcc6'], [25, '#EDE3CF']].forEach(([x, col]) => {
+        px(ctx, col, x, 19, 3, 10); px(ctx, '#C9A23F', x, 24, 3, 2); px(ctx, '#3b342c', x, 28, 3, 2);
+      });
+      ctx.fillStyle = '#F2EADB'; ctx.beginPath(); ctx.ellipse(16, 16, 12, 6, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#FBF5E8'; ctx.beginPath(); ctx.ellipse(24, 14, 6, 7, 0, 0, Math.PI * 2); ctx.fill();
+      px(ctx, '#F2EADB', 25, 4, 5, 11);
+      ctx.fillStyle = '#F2EADB'; ctx.beginPath(); ctx.ellipse(30, 5, 4, 3, 0, 0, Math.PI * 2); ctx.fill();
+      px(ctx, '#F2EADB', 27, 0, 1, 3); px(ctx, '#F2EADB', 29, 0, 1, 3);
+      px(ctx, '#2b2622', 31, 4);
+      px(ctx, '#C9A23F', 9, 10, 13, 4); px(ctx, '#E2C46A', 9, 10, 13, 1);
+      px(ctx, '#e6dcc6', 2, 13, 3, 6);
+    });
+    canvasTex(scene, 'door', 18, 34, (ctx) => {
+      px(ctx, '#5e5a50', 1, 4, 16, 30);
+      ctx.fillStyle = '#5e5a50'; ctx.beginPath(); ctx.arc(9, 9, 8, Math.PI, 0); ctx.fill();
+      px(ctx, '#050607', 3, 8, 12, 26);
+      ctx.fillStyle = '#050607'; ctx.beginPath(); ctx.arc(9, 9, 6, Math.PI, 0); ctx.fill();
+      px(ctx, '#A8893F', 8, 1, 2, 2);
+    });
+    const hearth = (lit) => (ctx) => {
+      px(ctx, '#4c4a43', 1, 4, 16, 10); px(ctx, '#6a675e', 1, 4, 16, 2);
+      px(ctx, lit ? '#FFC07A' : '#E8731F', 3, 8, 12, 1); px(ctx, '#E8731F', 6, 10, 6, 1);
+      if (lit) { px(ctx, '#E8731F', 6, 1, 2, 3); px(ctx, '#FFC07A', 9, 0, 2, 4); px(ctx, '#E8731F', 12, 2, 1, 2); }
+    };
+    canvasTex(scene, 'hearth', 18, 14, hearth(false));
+    canvasTex(scene, 'hearth_lit', 18, 14, hearth(true));
+  }
+
+  /** Builds Phaser animations from the sprite JSON (plus two slam halves). */
+  function makeAnims(scene) {
+    G.ANIM_INFO = {};
+    const meta = G.SPRITE_META;
+    meta.sheets.forEach((sheet) => {
+      sheet.animations.forEach((a) => {
+        if (scene.anims.exists(a.key)) return;
+        scene.anims.create({ key: a.key, frames: scene.anims.generateFrameNumbers(sheet.key, { start: a.start, end: a.end }), frameRate: a.frameRate, repeat: a.repeat });
+        G.ANIM_INFO[a.key] = { start: a.start, ox: sheet.origin.x, oy: sheet.origin.y };
+      });
+    });
+    // "Ready" pose: holding Selvaris between combos (CONFIG.combat.readyFrame)
+    const combat = meta.sheets.find((s) => s.key === 'cymon_combat');
+    const rf = G.CONFIG.combat.readyFrame;
+    if (!scene.anims.exists('cymon_ready')) {   // v0.2.30: the cymon_swing sheet provides it (frame 0 = sword stance)
+      if (!scene.anims.exists('cymon_ready')) scene.anims.create({ key: 'cymon_ready', frames: scene.anims.generateFrameNumbers('cymon_combat', { start: rf, end: rf }), frameRate: 1, repeat: -1 });
+      G.ANIM_INFO.cymon_ready = { start: rf, ox: combat.origin.x, oy: combat.origin.y };
+    }
+    const slam = meta.sheets.find((s) => s.key === 'cymon_slam');
+    [['cymon_slam_dive', 0, 2], ['cymon_slam_land', 3, 5]].forEach(([key, s, e]) => {
+      if (!scene.anims.exists(key)) scene.anims.create({ key, frames: scene.anims.generateFrameNumbers('cymon_slam', { start: s, end: e }), frameRate: 14, repeat: 0 });
+      G.ANIM_INFO[key] = { start: s, ox: slam.origin.x, oy: slam.origin.y };
+    });
+  }
+
+  /* -------------------------------------------------------------
+     BOOT — load embedded sprites (with fallbacks), build textures.
+     ------------------------------------------------------------- */
+  class BootScene extends Phaser.Scene {
+    constructor() { super('Boot'); }
+    create() {
+      const meta = G.SPRITE_META;
+      const sheetFor = (key) => meta.sheets.find((s) => s.key === key);
+      const keys = Object.keys(G.SPRITE_DATA);
+      let done = 0;
+      const loadImg = (src) => new Promise((res) => { const img = WV.image(); img.onload = () => res(img); img.onerror = () => res(null); img.src = src; });
+      const placeholder = (w, h) => {           // missing art -> grey boxes in the same grid
+        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
+        const ctx = cv.getContext('2d'); ctx.fillStyle = '#7a8a99';
+        for (let y = 0; y < h; y += 96) for (let x = 0; x < w; x += 48) ctx.fillRect(x + 18, y + 30, 12, 34);
+        return loadImg(cv.toDataURL());
+      };
+      Promise.all(keys.map((key) => loadImg(G.SPRITE_DATA[key]).then(async (img) => {
+        const sheet = sheetFor(key);
+        if (!img) {
+          console.warn('Missing sprite, using placeholder:', key);
+          img = await placeholder(sheet ? sheet.frameWidth / 2 * sheet.columns : 96, sheet ? sheet.frameHeight / 2 * sheet.rows : 96);
+        }
+        if (sheet) this.textures.addSpriteSheet(key, img, { frameWidth: sheet.frameWidth / 2, frameHeight: sheet.frameHeight / 2 });
+        else this.textures.addImage(key, img);
+        done++;
+      }))).then(() => WV.ready((part) => G.UI.loadProgress(part))).then(() => {   // v0.10.0: wait until every picture has arrived
+        makeTextures(this);
+        makeAnims(this);
+        if (G.World) G.World.makeTextures(this);   // World.html: Wondercast tiles, monsters, Gorling
+        G.UI.loadDone();
+        this.scene.start('Title');
+      });
+    }
+  }
+
+  /* -------------------------------------------------------------
+     TITLE — a quiet backdrop behind the DOM menu.
+     ------------------------------------------------------------- */
+  class TitleScene extends Phaser.Scene {
+    constructor() { super('Title'); }
+    create() {
+      const cam = this.cameras.main;
+      cam.setZoom(C().view.zoom); cam.centerOn(320, 180); cam.setBackgroundColor('#0b0e11');
+      const rng = U.rng(42);
+      const g = this.add.graphics();
+      g.lineStyle(1, 0x262d2f);
+      for (let i = 0; i < 60; i++) {
+        const x = rng() * 640, len = 40 + rng() * 160;
+        g.beginPath(); g.moveTo(x, 0); g.lineTo(x + (rng() - 0.5) * 10, len); g.strokePath();
+      }
+      g.fillStyle(0x7c6830); g.fillEllipse(320, 372, 520, 120);
+      g.fillStyle(0xA8893F); g.fillEllipse(320, 368, 500, 100);
+      this.add.sprite(300, 318, 'cymon_move', 0).setScale(G.idleK(this)).setOrigin(0.5, 0.9583).play('cymon_idle_right');
+      this.add.image(300, 300, 'glow').setTint(C().colors.lantern).setScale(4).setAlpha(0.12).setBlendMode(Phaser.BlendModes.ADD);
+      this.add.particles(0, 0, 'px', {
+        x: { min: 0, max: 640 }, y: { min: -10, max: 0 }, lifespan: 9000, speedY: { min: 8, max: 20 }, speedX: { min: -4, max: 4 },
+        scale: { min: 0.4, max: 1 }, alpha: { start: 0.8, end: 0 }, tint: [C().colors.gold, C().colors.ember], frequency: 160
+      });
+      G.UI.showTitle();
+    }
+  }
+
+  /* -------------------------------------------------------------
+     PLAY — one room at a time. Doors restart this scene with a new room.
+     ------------------------------------------------------------- */
+  class PlayScene extends Phaser.Scene {
+    constructor() { super('Play'); }
+
+    init(data) {
+      this.startData = data || {};
+      if (!this._hooked) {
+        this._hooked = true;
+        this.events.on('postupdate', () => { if (this.player) this.player.syncVisual(); });
+      }
+    }
+
+    create() {
+      const cfg = C(), st = G.state, T = cfg.tile;
+      const key = this.startData.room || st.room || 'stair';
+      st.room = key;
+      if (st.visited.indexOf(key) === -1) st.visited.push(key);
+      const rd = this.rd = G.parseRoom(key);
+      this.hitStop = 0; this.doorLock = 0.6; this.transitioning = false; this.respawning = false;
+      this.throwIds = 0; this.fpsT = 0; this.lookX = 0;
+      G.Input.clear();
+
+      // camera + world
+      const cam = this.cameras.main;
+      cam.setBackgroundColor(rd.room.bg || cfg.colors.bg);
+      this.physics.world.setBounds(0, 0, rd.pxW, rd.pxH + 300);
+
+      this.drawBackground();
+
+      // tilemap
+      this.map = this.make.tilemap({ data: rd.data, tileWidth: T, tileHeight: T });
+      const tiles = this.map.addTilesetImage('tiles', 'tiles', T, T, 0, 0);
+      this.layer = this.map.createLayer(0, tiles, 0, 0).setDepth(5);
+      this.layer.setCollision(G.TILE.SOLID);
+
+      this.drawWater();
+      this.fx = {};
+      const mk = (name, tint, extra) => {
+        this.fx[name] = this.add.particles(0, 0, 'px', Object.assign({
+          lifespan: { min: 250, max: 550 }, speed: { min: 40, max: 140 }, angle: { min: 0, max: 360 },
+          scale: { start: 1.1, end: 0 }, gravityY: 350, tint, emitting: false
+        }, extra || {})).setDepth(30);
+      };
+      mk('gold', cfg.colors.gold); mk('ember', cfg.colors.ember); mk('silver', cfg.colors.silver, { gravityY: -40, speed: { min: 10, max: 50 }, lifespan: { min: 200, max: 400 } });
+      mk('dust', 0x8d887a, { gravityY: 80, speed: { min: 10, max: 50 }, angle: { min: 200, max: 340 }, lifespan: { min: 200, max: 400 } });
+      mk('stone', 0x6d6a60, { speed: { min: 60, max: 180 }, angle: { min: 200, max: 340 }, gravityY: 600, scale: { start: 1.6, end: 0.4 } });
+      mk('water', 0x3a4a55, { speed: { min: 40, max: 120 }, angle: { min: 230, max: 310 }, gravityY: 500 });
+
+      // entities
+      this.enemies = []; this.pickups = []; this.doors = []; this.hearths = [];
+      this.courserMark = null; this.cowerMark = null; this.startMark = null;
+      rd.ents.forEach((e) => this.spawnEntity(e));
+      this.throws = [new G.SelvarisThrow(this), new G.SelvarisThrow(this)];
+      (rd.room.notes || []).forEach((n) => {
+        this.add.text(n.tx * T, n.ty * T, n.text, { fontFamily: 'Georgia, serif', fontSize: '10px', color: '#C3CBB8', align: 'center' })
+          .setOrigin(0.5).setResolution(3).setDepth(8);
+      });
+
+      // player spawn
+      let sx, sy, face = 1;
+      const d = this.startData;
+      if (d.x !== undefined && d.x !== null) { sx = d.x; sy = d.y; }
+      else if (d.door && this.doorById(d.door)) {
+        const door = this.doorById(d.door), left = door.tx < rd.w / 2;
+        sx = door.x + (left ? 26 : -26); sy = door.y; face = left ? 1 : -1;
+      } else if (this.startMark) { sx = this.startMark.x; sy = this.startMark.y; }
+      else { sx = 64; sy = rd.pxH / 2; }
+      this.player = new G.Player(this, sx, sy);
+      this.player.facing = face;
+      this.physics.add.collider(this.player.rect, this.layer, null, (o, tile) => this.oneWayAllows(o.body, tile, this.player.dropTimer), this);
+      if (st.courser.mounted) { st.courser.room = key; this.player.mount(true); }
+      this.setupCourser();
+
+      // v0.2.38: a room smaller than the screen is zoomed in just enough to fill it (no empty edges)
+      cam.setZoom(cfg.view.zoom * Math.max(1, cfg.view.width / rd.pxW, cfg.view.height / rd.pxH));
+      cam.setBounds(0, 0, rd.pxW, rd.pxH);
+      cam.startFollow(this.player.rect, true, cfg.camera.lerp, cfg.camera.lerp);
+      cam.setDeadzone(cfg.camera.deadzoneW, cfg.camera.deadzoneH);
+      cam.roundPixels = true;
+      cam.fadeIn(250, 0, 0, 0);
+
+      this.dbg = this.add.graphics().setDepth(100);
+      G.UI.updateHUD();
+      if (!d.quiet) G.UI.zoneTitle(rd.room.title);
+      if (G.World) G.World.onCreate(this);
+    }
+
+    /* ---------- building the room ---------- */
+    drawBackground() {
+      const rd = this.rd, cfg = C(), T = cfg.tile;
+      let seed = 0; for (const ch of rd.key) seed = seed * 31 + ch.charCodeAt(0);
+      const rng = U.rng(seed);
+      const far = this.add.graphics().setScrollFactor(0.3).setDepth(-30);
+      for (let i = 0; i < rd.pxW / 40; i++) {
+        const x = rng() * (rd.pxW * 0.3 + 700), w = 14 + rng() * 40;
+        far.fillStyle(rng() < 0.5 ? 0x121619 : 0x101315); far.fillRect(x, 0, w, rd.pxH + 400);
+      }
+      const mid = this.add.graphics().setScrollFactor(0.6).setDepth(-20);
+      for (let i = 0; i < rd.pxW / 10; i++) {
+        const x = rng() * (rd.pxW * 0.6 + 700), len = 30 + rng() * 220;
+        mid.lineStyle(1 + Math.floor(rng() * 2), rng() < 0.5 ? 0x22292b : 0x1b2123);
+        mid.beginPath(); mid.moveTo(x, 0);
+        let cx = x;
+        for (let y = 0; y < len; y += 20) { cx += (rng() - 0.5) * 4; mid.lineTo(cx, y); }
+        mid.strokePath();
+      }
+      // roof slots: light falls through, the only saturated colour
+      (rd.room.shafts || []).forEach(([a, b]) => {
+        const x0 = a * T, x1 = (b + 1) * T, yTop = 2 * T, yBot = rd.pxH - 6 * T;
+        const g = this.add.graphics().setDepth(-5).setBlendMode(Phaser.BlendModes.ADD);
+        g.fillStyle(cfg.colors.lantern, 0.06);
+        g.fillPoints([{ x: x0, y: yTop }, { x: x1, y: yTop }, { x: x1 + 20, y: yBot }, { x: x0 - 20, y: yBot }], true);
+        g.fillStyle(cfg.colors.lantern, 0.05);
+        g.fillPoints([{ x: x0 + 8, y: yTop }, { x: x1 - 8, y: yTop }, { x: x1, y: yBot }, { x: x0, y: yBot }], true);
+        const slot = this.add.graphics().setDepth(6);
+        slot.fillStyle(cfg.colors.lantern, 0.55); slot.fillRect(x0 + 4, T, x1 - x0 - 8, T);
+        this.add.particles(0, 0, 'px', {
+          x: { min: x0, max: x1 }, y: { min: yTop, max: yBot }, lifespan: 3000, speedY: { min: -3, max: 6 }, speedX: { min: -3, max: 3 },
+          scale: { min: 0.3, max: 0.7 }, alpha: { start: 0.7, end: 0 }, tint: cfg.colors.gold, frequency: 260
+        }).setDepth(-4);
+      });
+    }
+
+    drawWater() {
+      const g = this.add.graphics().setDepth(7), T = C().tile;
+      const set = new Set(this.rd.water.map((w) => w.x + ',' + w.y));
+      this.waterRects = [];
+      this.rd.water.forEach((w) => {
+        g.fillStyle(C().colors.water, 0.94); g.fillRect(w.x, w.y, T, T);
+        const top = !set.has(w.x + ',' + (w.y - T));
+        if (top) { g.fillStyle(0x3a4a55, 0.9); g.fillRect(w.x, w.y, T, 1); g.fillStyle(0x24303a, 0.9); g.fillRect(w.x + 3, w.y + 3, 6, 1); }
+        this.waterRects.push(G.rect(w.x, w.y + (top ? 5 : 0), T, top ? T - 5 : T));
+      });
+    }
+
+    spawnEntity(e) {
+      if (G.World && G.World.spawn(this, e)) return;   // World.html map characters
+      const st = G.state, T = C().tile;
+      if (G.Enemies[e.ch]) {
+        const E = G.Enemies[e.ch];
+        if (e.ch === 's') this.enemies.push(new E(this, e.x, e.y));
+        else if (e.ch === 'b') this.enemies.push(new E(this, e.x, e.y - 8));
+        else if (e.ch === 'r') this.enemies.push(new E(this, e.x, e.ty * T));
+        return;
+      }
+      switch (e.ch) {
+        case 'P': this.startMark = e; break;
+        case 'C': this.courserMark = e; break;
+        case 'c': this.cowerMark = e; break;
+        case 'e': break; // v0.5.3: embers are gone
+        case 'f':
+          if (st.collected.indexOf(e.id) === -1) this.pickups.push(new G.Pickup(this, e.ch, e.x, e.y - 6, e.id));
+          break;
+        case 'H': {
+          const lit = st.lit.indexOf(e.id) !== -1;
+          const spr = this.add.image(e.x, e.y, lit ? 'hearth_lit' : 'hearth').setOrigin(0.5, 1).setDepth(9);
+          const glow = this.add.image(e.x, e.y - 8, 'glow').setTint(C().colors.ember).setScale(2.2).setAlpha(lit ? 0.45 : 0.2).setBlendMode(Phaser.BlendModes.ADD).setDepth(8);
+          this.tweens.add({ targets: glow, alpha: { from: glow.alpha, to: glow.alpha * 0.55 }, duration: 900, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+          this.add.particles(e.x, e.y - 10, 'px', { speedY: { min: -30, max: -10 }, speedX: { min: -6, max: 6 }, lifespan: 1200, frequency: 260, tint: C().colors.ember, alpha: { start: 1, end: 0 }, scale: 0.7 }).setDepth(9);
+          this.hearths.push({ e, spr, glow, inside: false, rect: G.rect(e.x - 12, e.y - 24, 24, 24) });
+          break;
+        }
+        default:
+          if (/[1-9]/.test(e.ch)) {
+            this.add.image(e.x, e.y, 'door').setOrigin(0.5, 1).setDepth(4);
+            this.doors.push({ e, id: e.ch, tx: e.tx, x: e.x, y: e.y, rect: G.rect(e.x - 6, e.y - 30, 12, 30) });
+          }
+      }
+    }
+    doorById(id) { return this.doors.find((d) => d.id === id); }
+
+    /* ---------- tile queries ---------- */
+    tileAtPx(x, y) {
+      const T = C().tile, t = this.layer.getTileAt(Math.floor(x / T), Math.floor(y / T));
+      return t && t.index >= 0 ? t : null;
+    }
+    solidPx(x, y, excludeOneWay) {
+      const t = this.tileAtPx(x, y);
+      if (!t) return false;
+      return excludeOneWay ? t.index !== G.TILE.ONEWAY : true;
+    }
+    waterAtPx(x, y) { return this.waterRects.some((r) => r.contains(x, y)); }
+    inWater(rect) { return this.waterRects.some((r) => G.overlap(r, rect)); }
+    /** One-way ledges: solid only when you come down onto them from above. */
+    oneWayAllows(body, tile, dropTimer) {
+      if (tile.index !== G.TILE.ONEWAY) return true;
+      if (dropTimer > 0) return false;
+      return body.velocity.y >= 0 && body.prev.y + body.height <= tile.pixelY + 4;
+    }
+
+    /* ---------- effects ---------- */
+    burst(name, x, y, n) { if (this.fx[name]) this.fx[name].explode(n, x, y); }
+    doHitStop(t) {
+      if (this.hitStop > 0) return;
+      this.hitStop = t;
+      this.physics.world.pause();
+      this.player.spr.anims.pause();
+    }
+
+    /* ---------- combat ---------- */
+    hitEnemies(rect, swingId, dmg, dir) {
+      let n = G.World ? G.World.hitCasts(this, rect) : 0;   // attacks also break Wondercasts
+      for (const e of this.enemies) {
+        if (!e.alive || e.lastSwing === swingId) continue;
+        if (G.overlap(e.rect(), rect)) { e.lastSwing = swingId; e.hit(dmg, dir); n++; }
+      }
+      if (n) {
+        this.burst('silver', rect.centerX, rect.centerY, 6);
+        this.cameras.main.shake(60, 0.002);
+        this.doHitStop(C().combat.hitStop);
+      }
+      return n;
+    }
+    throwSelvaris(x, y, dir) {
+      const t = this.throws.find((p) => !p.active) || this.throws[0];
+      t.fire(x, y, dir);
+    }
+    slamImpact(player) {
+      const b = player.body, T = C().tile, cfg = C().player;
+      this.cameras.main.shake(160, 0.008);
+      G.Audio.play('slam');
+      this.burst('dust', b.center.x - 6, b.bottom, 8); this.burst('dust', b.center.x + 6, b.bottom, 8);
+      // break cracked flagstones under his feet (and any connected ones below)
+      let broke = false;
+      const stack = [];
+      for (let x = b.left - 4; x <= b.right + 4; x += 4) {
+        const t = this.tileAtPx(x, b.bottom + 2);
+        if (t && t.index === G.TILE.CRACKED) stack.push([t.x, t.y]);
+      }
+      const seen = new Set();
+      while (stack.length) {
+        const [tx, ty] = stack.pop(), k = tx + ',' + ty;
+        if (seen.has(k)) continue; seen.add(k);
+        const t = this.layer.getTileAt(tx, ty);
+        if (!t || t.index !== G.TILE.CRACKED) continue;
+        this.layer.removeTileAt(tx, ty, true, true);
+        this.burst('stone', tx * T + 8, ty * T + 8, 8);
+        broke = true;
+        [[1, 0], [-1, 0], [0, 1]].forEach(([dx, dy]) => stack.push([tx + dx, ty + dy]));
+      }
+      if (G.World) G.World.hitCasts(this, G.rect(b.left - 4, b.bottom - 4, b.width + 8, 10));
+      if (broke) { G.Audio.play('crack'); this.cameras.main.shake(220, 0.01); }
+      for (const e of this.enemies) {
+        if (!e.alive) continue;
+        const r = e.rect();
+        if (Math.abs(r.centerX - b.center.x) < cfg.slamRadius && Math.abs(r.bottom - b.bottom) < 24) e.slammed();
+      }
+      return broke;
+    }
+    spawnDrop() { /* v0.5.3: enemies no longer leave embers; hearts come from Wondercasts */ }
+
+    /* ---------- the Silkback Courser ---------- */
+    setupCourser() {
+      const st = G.state, cs = st.courser;
+      if (this.courserEnt) { this.courserEnt.destroy(); this.courserEnt = null; }
+      if (cs.mounted || cs.room !== this.rd.key) return;
+      let x = cs.x, y = cs.y;
+      if (x === null || x === undefined) { if (!this.courserMark) return; x = this.courserMark.x; y = this.courserMark.y; }
+      this.showCourserAt(x, y);
+    }
+    showCourserAt(x, y) {
+      if (this.courserEnt) this.courserEnt.destroy();
+      this.courserEnt = this.add.image(x, y, 'courser').setOrigin(0.5, 1).setDepth(13).setFlipX(x > this.player.body.center.x);
+      this.tweens.add({ targets: this.courserEnt, scaleY: 1.03, duration: 1100, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
+    }
+    tryMount(player) {
+      if (!this.courserEnt) return;
+      const c = this.courserEnt, r = G.rect(c.x - 20, c.y - 30, 40, 32);
+      if (!G.overlap(r, player.hitRect())) return;
+      c.destroy(); this.courserEnt = null;
+      G.state.courser.room = this.rd.key;
+      player.mount();
+    }
+    placeCourser(x, bottom) {
+      const cs = G.state.courser;
+      cs.mounted = false; cs.room = this.rd.key; cs.x = x; cs.y = bottom;
+      this.showCourserAt(x, bottom);
+    }
+    /** Where the Courser hides after bolting: this room's cower spot, else the nearest room that has one. */
+    cowerSpot() {
+      if (this.cowerMark) return { room: this.rd.key, x: this.cowerMark.x, y: this.cowerMark.y };
+      for (const key of Object.keys(G.ROOMS)) {
+        const c = G.parseRoom(key).ents.find((e) => e.ch === 'c');
+        if (c) return { room: key, x: c.x, y: c.y };
+      }
+      return { room: 'stair', x: null, y: null };
+    }
+    courserBolt(x, bottom, dir) {
+      G.Audio.play('bolt');
+      G.UI.toast('The Courser bolted! Find where he is hiding.', 2200);
+      const runner = this.add.image(x, bottom, 'courser').setOrigin(0.5, 1).setDepth(13).setFlipX(dir < 0);
+      this.tweens.add({ targets: runner, x: x + dir * 360, alpha: 0, duration: 1300, onComplete: () => runner.destroy() });
+      for (let i = 0; i < 4; i++) this.time.delayedCall(i * 120, () => this.burst('dust', runner.x, bottom, 3));
+      const spot = this.cowerSpot(), cs = G.state.courser;
+      cs.mounted = false; cs.room = spot.room; cs.x = spot.x; cs.y = spot.y;
+      if (spot.room === this.rd.key && spot.x !== null) {
+        this.time.delayedCall(1600, () => { if (G.state.courser.room === this.rd.key && !G.state.courser.mounted) this.showCourserAt(spot.x, spot.y); });
+      }
+    }
+
+    /* ---------- health, hazards, death ---------- */
+    onHpChanged() { G.UI.updateHUD(); }
+    hazardRespawn() {
+      const p = this.player, st = G.state;
+      if (p.state === 'dead') return;
+      G.Audio.play('hurt');
+      this.burst('water', p.body.center.x, Math.min(p.body.bottom, this.rd.pxH - 4), 10);
+      if (!G.adminFlags.god) { st.hp -= C().hearts.hitCost; this.onHpChanged(); }
+      if (st.hp <= 0) { p.die(); return; }
+      p.placeAt(p.lastSafe.x, p.lastSafe.y);
+      p.body.setVelocity(0, 0);
+      p.state = 'normal'; p.iframe = 1.0;
+      p.body.setMaxVelocity(2000, C().player.maxFall);
+      this.cameras.main.shake(100, 0.004);
+    }
+    onPlayerDied() {
+      const st = G.state;
+      this.cameras.main.shake(200, 0.006);
+      this.time.delayedCall(650, () => {
+        this.cameras.main.fadeOut(450, 0, 0, 0);
+        this.cameras.main.once('camerafadeoutcomplete', () => {
+          st.hp = C().hearts.max;                    // no lives, no game over: failure is a comma
+          if (st.courser.mounted) { const s = this.cowerSpot(); Object.assign(st.courser, { mounted: false, room: s.room, x: s.x, y: s.y }); }
+          const room = st.spawn ? st.spawnRoom : 'stair';
+          this.scene.restart(st.spawn ? { room, x: st.spawn.x, y: st.spawn.y, quiet: true } : { room, quiet: true });
+        });
+      });
+    }
+
+    /* ---------- doors, hearthstones, pickups ---------- */
+    useDoor(door) {
+      if (this.transitioning) return;
+      const target = this.rd.room.doors[door.id];
+      if (!target) return;
+      if (G.World && !G.World.canUseDoor(this, door)) return;   // Vault Gate / boss locks
+      this.transitioning = true;
+      G.Audio.play('door');
+      this.cameras.main.fadeOut(220, 0, 0, 0);
+      this.cameras.main.once('camerafadeoutcomplete', () => this.scene.restart({ room: target, door: door.id }));
+    }
+    touchHearth(h) {
+      const st = G.state, e = h.e;
+      st.spawn = { x: e.x + 20, y: e.y }; st.spawnRoom = this.rd.key;
+      st.hp = C().hearts.max;
+      if (st.lit.indexOf(e.id) === -1) { st.lit.push(e.id); h.spr.setTexture('hearth_lit'); h.glow.setAlpha(0.45); }
+      const ok = G.Save.write(JSON.parse(JSON.stringify(Object.assign({}, st, { room: st.spawnRoom }))), G.session.admin);
+      G.Audio.play('save');
+      this.burst('ember', e.x, e.y - 8, 16);
+      G.UI.updateHUD();
+      G.UI.toast(ok ? 'Hearthstone — hearts restored, game saved' : 'Hearthstone — hearts restored (saving is blocked in this browser)', 2200);
+    }
+    collect(p) {
+      const st = G.state;
+      if (p.id) st.collected.push(p.id);
+      if (p.type === 'e') { /* embers are gone (v0.5.3) */
+      } else {
+        st.fragments.push(p.id);
+        G.Audio.play('fragment');
+        G.UI.toast('Great Wonder Fragment! +' + C().wonder.bigFragmentValue, 1800);
+      }
+      p.collect();
+      G.UI.updateHUD();
+    }
+    teleport(room, x, y) {
+      if (G.state.courser.mounted) { /* he comes along */ }
+      this.scene.restart({ room, x, y, quiet: room === this.rd.key });
+    }
+
+    /* ---------- main loop ---------- */
+    update(time, deltaMs) {
+      const dt = Math.min(deltaMs / 1000, 1 / 30);
+      const st = G.state, p = this.player, cfg = C();
+      G.Input.update();
+
+      // FPS readout + debug view run even during hit-stop
+      this.fpsT -= dt;
+      if (G.adminFlags.fps && this.fpsT <= 0) { this.fpsT = 0.25; G.UI.setFps(Math.round(this.game.loop.actualFps)); }
+      if (this.hitStop > 0) {
+        this.hitStop -= dt;
+        if (this.hitStop <= 0) { this.physics.world.resume(); p.spr.anims.resume(); }
+        this.drawDebug();
+        return;
+      }
+
+      st.playTime += dt;
+      if (G.session.admin && G.adminFlags.infinite && st.hp < cfg.hearts.max) { st.hp = cfg.hearts.max; G.UI.updateHUD(); }
+      this.doorLock -= dt;
+
+      p.update(dt);
+
+      for (const e of this.enemies) e.update(dt, p);
+      for (const t of this.throws) t.update(dt);
+      for (const k of this.pickups) k.update(dt);
+      if (G.World) G.World.update(this, dt);
+
+      if (p.state !== 'dead' && !this.transitioning) {
+        const b = p.body, pr = p.hitRect();
+        // enemies: stomp from above, otherwise contact hurts
+        for (const e of this.enemies) {
+          if (!e.alive) continue;
+          const er = e.rect();
+          if (!G.overlap(pr, er)) continue;
+          const falling = b.velocity.y > 30 || p.state === 'slam';
+          const wasAbove = (p.prevBottomLast !== undefined ? p.prevBottomLast : b.bottom) <= er.y + 6;
+          if (e.stompable && falling && wasAbove && p.state !== 'airstab') {
+            if (p.state === 'slam') { e.die(); continue; }
+            e.stomp(); p.stompBounce();
+            this.burst('dust', b.center.x, b.bottom, 4);
+            continue;
+          }
+          if (e.harmful()) p.hurt(er.centerX);
+        }
+        for (const k of this.pickups) if (k.alive && G.overlap(pr, k.rect())) this.collect(k);
+        this.pickups = this.pickups.filter((k) => k.alive);
+        for (const h of this.hearths) {
+          const inside = G.overlap(pr, h.rect);
+          if (inside && !h.inside) this.touchHearth(h);
+          h.inside = inside;
+        }
+        if (this.doorLock <= 0) for (const d of this.doors) if (G.overlap(pr, d.rect)) { this.useDoor(d); break; }
+        // hazards: pits and black water (the mounted Courser wades through water)
+        if (b.top > this.rd.pxH + 16) this.hazardRespawn();
+        else if (!p.mounted && this.inWater(pr)) this.hazardRespawn();
+      }
+
+      // camera looks ahead in the direction Cymon faces
+      this.lookX = U.approach(this.lookX, -p.facing * cfg.camera.lookAhead, 70 * dt);
+      this.cameras.main.setFollowOffset(this.lookX, 0);
+      this.drawDebug();
+    }
+
+    drawDebug() {
+      const g = this.dbg;
+      g.clear();
+      if (!(G.session.admin && G.adminFlags.hitboxes)) return;
+      const p = this.player;
+      const box = (r, color) => { g.lineStyle(1, color, 1); g.strokeRect(r.x, r.y, r.width, r.height); };
+      box(p.hitRect(), 0x00ff66);
+      if (p.attackRect) { g.fillStyle(0xff3344, 0.35); g.fillRect(p.attackRect.x, p.attackRect.y, p.attackRect.width, p.attackRect.height); }
+      for (const t of this.throws) if (t.active && t.rectNow) { g.fillStyle(0xff3344, 0.35); g.fillRect(t.rectNow.x, t.rectNow.y, t.rectNow.width, t.rectNow.height); }
+      for (const e of this.enemies) if (e.alive) box(e.rect(), e.harmful() ? 0xffcc00 : 0x888888);
+      for (const d of this.doors) box(d.rect, 0x4488ff);
+      for (const h of this.hearths) box(h.rect, 0xff8800);
+      for (const r of this.waterRects) box(r, 0x2266aa);
+      for (const k of this.pickups) box(k.rect(), 0xffffff);
+    }
+  }
+
+  /* -------------------------------------------------------------
+     Game flow
+     ------------------------------------------------------------- */
+  G.startGame = function (opts) {
+    G.session.admin = !!opts.admin;
+    let st = opts.load ? G.Save.load(G.session.admin) : null;
+    if (!st) st = G.Save.fresh();
+    st.hp = G.CONFIG.hearts.max;
+    G.state = st;
+    G.UI.hideTitle();
+    G.UI.showHUD();
+    if (G.session.admin) G.UI.enterAdmin();
+    G.session.playing = true; G.session.paused = false;
+    G.Input.clear();
+    const sm = G.game.scene;
+    sm.stop('Title');
+    const data = st.spawn ? { room: st.spawnRoom, x: st.spawn.x, y: st.spawn.y } : { room: 'stair' };
+    if (sm.isActive('Play') || sm.isPaused('Play')) sm.stop('Play');
+    sm.start('Play', data);
+  };
+  G.quitToTitle = function () {
+    const sm = G.game.scene;
+    G.session.playing = false; G.session.paused = false;
+    G.Input.clear();
+    sm.stop('Play');
+    sm.start('Title');
+  };
+
+  /* -------------------------------------------------------------
+     Boot Phaser
+     ------------------------------------------------------------- */
+  window.addEventListener('load', () => {
+    if (typeof Phaser === 'undefined') {
+      document.getElementById('loadText').textContent = 'Could not load Phaser from the CDN. Check your connection and reload.';
+      return;
+    }
+    const v = G.CONFIG.view;
+    // v0.2.38: widen the view to the window's shape so the game fills the screen (no black side bars)
+    v.zoom = window.matchMedia('(pointer: coarse)').matches ? 2 : U.clamp(Math.ceil(window.innerHeight * (window.devicePixelRatio || 1) / v.height - 0.3), 2, 3); // v0.8.0: sharper picture on computers, phones stay light
+    v.width = G.UI.layout(); // v0.2.67: also sets up the phone layouts
+    G.game = new Phaser.Game({
+      type: (window.FORCE_CANVAS ? Phaser.CANVAS : Phaser.AUTO),   // set window.FORCE_CANVAS = 1 to test on very old devices
+      parent: 'game',
+      width: v.width * v.zoom,
+      height: v.height * v.zoom,
+      backgroundColor: '#07090b',
+      pixelArt: false,
+      roundPixels: true,
+      scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.NO_CENTER } /* the page centres it */,
+      physics: { default: 'arcade', arcade: { gravity: { y: 0 }, debug: false, tileBias: 20, fps: 60 } },
+      input: { keyboard: false, gamepad: false },
+      scene: [BootScene, TitleScene, PlayScene]
+    });
+  });
+})();
+</script>

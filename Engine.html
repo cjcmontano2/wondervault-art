@@ -1,0 +1,274 @@
+<script>
+/* =====================================================================
+   Engine.html — input, audio, saves, small helpers. No gameplay rules here.
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+
+  /* ---------- helpers ---------- */
+  G.util = {
+    clamp: (v, a, b) => Math.max(a, Math.min(b, v)),
+    approach: (v, target, step) => (v < target ? Math.min(v + step, target) : Math.max(v - step, target)),
+    sign: (v) => (v > 0 ? 1 : v < 0 ? -1 : 0),
+    /** Seeded RNG (mulberry32) so layouts and tests repeat exactly. */
+    rng(seed) {
+      let a = seed >>> 0;
+      return function () {
+        a |= 0; a = (a + 0x6D2B79F5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    },
+    isAppsScript: () => typeof google !== 'undefined' && google.script && google.script.run
+  };
+
+  /* ---------- input: keyboard + touch + gamepad, one unified state ---------- */
+  // Default keys: two slots per action. Players can change them in Options (saved per browser).
+  const DEFAULT_KEYS = {
+    left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
+    jump: ['Space', 'KeyZ'], attack: ['KeyX', 'KeyJ'], throw: ['KeyC', 'KeyK'], dash: ['ShiftLeft', 'ShiftRight'],
+    mount: ['KeyE', 'KeyI'], pause: ['Escape', 'KeyP'], mute: ['KeyM', null]
+  };
+  const KEYS_STORE = 'wondervault_keys_v1';
+  const KEYMAP = {};
+  function loadKeys() {
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem(KEYS_STORE) || 'null'); } catch (e) { saved = null; }
+    Object.keys(DEFAULT_KEYS).forEach((a) => {
+      const s = saved && Array.isArray(saved[a]) ? saved[a] : null;
+      KEYMAP[a] = (s || DEFAULT_KEYS[a]).slice(0, 2);
+      while (KEYMAP[a].length < 2) KEYMAP[a].push(null);
+    });
+    KEYMAP.admin = ['Backquote'];                 // fixed, not rebindable
+  }
+  loadKeys();
+  const ACTIONS = Object.keys(KEYMAP);
+  const down = new Set();
+  const latch = new Set();      // keys pressed since last frame, so very quick taps are never missed
+  const touch = {};
+  const touchLatch = {};
+  const Input = { held: {}, pressed: {}, prev: {}, padIndex: null };
+  ACTIONS.forEach((a) => { Input.held[a] = false; Input.pressed[a] = false; Input.prev[a] = false; });
+
+  const BLOCK = new Set(['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space', 'Backquote']);
+  window.addEventListener('keydown', (e) => {
+    if (Input.capture) { e.preventDefault(); e.stopPropagation(); if (!e.repeat) Input.capture(e.code); return; }   // Options: "press a key"
+    if (e.target && (e.target.tagName === 'SELECT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'INPUT')) return;
+    if (BLOCK.has(e.code)) e.preventDefault();
+    if (!e.repeat) latch.add(e.code);
+    down.add(e.code);
+    G.Audio.unlock();
+    if (G.onKeyCommand) G.onKeyCommand(e.code);
+  });
+  window.addEventListener('keyup', (e) => down.delete(e.code));
+  window.addEventListener('blur', () => down.clear());
+
+  function readPad() {
+    const out = {};
+    if (!navigator.getGamepads) return out;
+    const pads = navigator.getGamepads();
+    for (let i = 0; i < pads.length; i++) {
+      const p = pads[i];
+      if (!p) continue;
+      const b = (n) => !!(p.buttons[n] && p.buttons[n].pressed);
+      const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+      out.left = b(14) || ax < -0.4; out.right = b(15) || ax > 0.4;
+      out.up = b(12) || ay < -0.5; out.down = b(13) || ay > 0.5;
+      out.jump = b(0); out.dash = b(1); out.attack = b(2); out.mount = b(3); out.throw = b(5) || b(7);
+      out.pause = b(9);
+      break;
+    }
+    return out;
+  }
+
+  /** Call once per frame before reading Input.held / Input.pressed. */
+  Input.update = function () {
+    const pad = readPad();
+    for (const a of ACTIONS) {
+      const h = KEYMAP[a].some((k) => down.has(k)) || !!touch[a] || !!pad[a];
+      const tapped = KEYMAP[a].some((k) => latch.has(k)) || !!touchLatch[a];
+      Input.pressed[a] = (h && !Input.prev[a]) || tapped;
+      Input.held[a] = h;
+      Input.prev[a] = h;
+    }
+    latch.clear();
+    Input.slam = !!touchLatch.slam; // v0.2.66: the phone smash button (one tap = Gauntlet Slam)
+    Object.keys(touchLatch).forEach((k) => (touchLatch[k] = false));
+  };
+  Input.clear = function () {
+    down.clear(); latch.clear();
+    for (const a of ACTIONS) { Input.held[a] = Input.pressed[a] = false; Input.prev[a] = true; }
+    Object.keys(touch).forEach((k) => (touch[k] = false));
+  };
+  Input.setTouch = (a, v) => { if (v && !touch[a]) touchLatch[a] = true; touch[a] = v; };
+
+  /* ---------- key rebinding (used by the Options screen) ---------- */
+  Input.REBINDABLE = Object.keys(DEFAULT_KEYS);
+  Input.keys = KEYMAP;
+  Input.capture = null;
+  Input.is = (code, action) => !!code && (KEYMAP[action] || []).indexOf(code) !== -1;
+  Input.saveKeys = function () {
+    const out = {}; Input.REBINDABLE.forEach((a) => { out[a] = KEYMAP[a]; });
+    try { localStorage.setItem(KEYS_STORE, JSON.stringify(out)); } catch (e) { /* storage blocked: keys last this session */ }
+  };
+  /** Puts a key in one slot. If another action used that key, it is taken off there. */
+  Input.bind = function (action, slot, code) {
+    if (code) Input.REBINDABLE.forEach((a) => { KEYMAP[a] = KEYMAP[a].map((k) => (k === code ? null : k)); });
+    KEYMAP[action][slot] = code || null;
+    Input.saveKeys();
+  };
+  Input.resetKeys = function () {
+    try { localStorage.removeItem(KEYS_STORE); } catch (e) { /* ignore */ }
+    loadKeys();
+  };
+  Input.keyName = function (code) {
+    if (!code) return '—';
+    const names = { Space: 'Space', ArrowLeft: '←', ArrowRight: '→', ArrowUp: '↑', ArrowDown: '↓', Escape: 'Esc',
+      ShiftLeft: 'L-Shift', ShiftRight: 'R-Shift', ControlLeft: 'L-Ctrl', ControlRight: 'R-Ctrl', AltLeft: 'L-Alt',
+      AltRight: 'R-Alt', Enter: 'Enter', Tab: 'Tab', Backspace: 'Backspace', Semicolon: ';', Quote: "'", Comma: ',',
+      Period: '.', Slash: '/', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Minus: '-', Equal: '=' };
+    if (names[code]) return names[code];
+    if (code.indexOf('Key') === 0) return code.slice(3);
+    if (code.indexOf('Digit') === 0) return code.slice(5);
+    if (code.indexOf('Numpad') === 0) return 'Num ' + code.slice(6);
+    return code;
+  };
+  Input.keysFor = (action) => KEYMAP[action].filter(Boolean).map(Input.keyName).join(' / ') || '—';
+  G.Input = Input;
+
+  /* ---------- audio: tiny synth placeholder SFX (WebAudio) ---------- */
+  const Audio = { ctx: null, muted: false, master: null };
+  try { Audio.muted = localStorage.getItem('wondervault_muted') === '1'; } catch (e) { /* storage blocked */ }
+  Audio.unlock = function () {
+    if (Audio.ctx) { if (Audio.ctx.state === 'suspended') Audio.ctx.resume(); return; }
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      Audio.ctx = new AC();
+      Audio.master = Audio.ctx.createGain();
+      Audio.master.gain.value = 0.5;
+      Audio.master.connect(Audio.ctx.destination);
+    } catch (e) { Audio.ctx = null; }
+  };
+  Audio.setMuted = function (m) {
+    Audio.muted = m;
+    try { localStorage.setItem('wondervault_muted', m ? '1' : '0'); } catch (e) { /* ignore */ }
+  };
+  function tone(type, f0, f1, dur, vol, delay) {
+    const c = Audio.ctx, t = c.currentTime + (delay || 0);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t);
+    if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(Math.max(f1, 1), t + dur);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g); g.connect(Audio.master); o.start(t); o.stop(t + dur + 0.02);
+  }
+  function noise(dur, vol, freq, type) {
+    const c = Audio.ctx, t = c.currentTime;
+    const len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = buf; f.type = type || 'lowpass'; f.frequency.value = freq; g.gain.value = vol;
+    s.connect(f); f.connect(g); g.connect(Audio.master); s.start(t);
+  }
+  /* v0.2.54 — sword sounds in a knightly, polished-steel style: fast rapier swishes, a heavy broadsword cleave,
+     armour-ringing impacts and a short stone-hall echo. All synthesised here (nothing sampled). */
+  let verb = null;
+  function reverb() { // a short stone-hall echo shared by the sword sounds
+    if (verb || !Audio.ctx) return verb;
+    const c = Audio.ctx, len = Math.floor(c.sampleRate * 1.4), ir = c.createBuffer(2, len, c.sampleRate);
+    for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+    const conv = c.createConvolver(), wet = c.createGain();
+    conv.buffer = ir; wet.gain.value = 0.22; // SAFE: echo amount
+    conv.connect(wet); wet.connect(Audio.master);
+    return (verb = conv);
+  }
+  function out(node) { node.connect(Audio.master); const r = reverb(); if (r) node.connect(r); }
+  /** Struck steel: a few inharmonic partials that ring and fade (higher ones fade faster). */
+  function ring(base, dur, vol, delay) {
+    const c = Audio.ctx, t = c.currentTime + (delay || 0);
+    [[1, 1], [2.76, 0.6], [5.4, 0.35], [8.93, 0.18]].forEach(([m, a]) => {
+      const o = c.createOscillator(), g = c.createGain(), end = t + dur * (1 - (m - 1) / 14);
+      o.type = 'sine'; o.frequency.setValueAtTime(base * m, t); o.frequency.exponentialRampToValueAtTime(base * m * 0.995, end);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol * a, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, end);
+      o.connect(g); out(g); o.start(t); o.stop(end + 0.05);
+    });
+  }
+  /** A blade cutting the air: noise through a sweeping band-pass filter. */
+  function whoosh(f0, f1, dur, vol, q, delay) {
+    const c = Audio.ctx, t = c.currentTime + (delay || 0);
+    const len = Math.floor(c.sampleRate * dur), buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = buf; f.type = 'bandpass'; f.Q.value = q || 1.2;
+    f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur * 0.7);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * 0.35); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); out(g); s.start(t); s.stop(t + dur + 0.02);
+  }
+  const rnd = (a, b) => a + Math.random() * (b - a); // small pitch changes so repeats never sound identical
+  function hero() { try { const s = G.game.scene.getScene('Play'); return s && s.player; } catch (e) { return null; } }
+  const SFX = {
+    jump: () => tone('square', 330, 520, 0.12, 0.05),
+    land: () => noise(0.06, 0.12, 500),
+    swing: () => { // each combo hit has its own voice; the throw spins
+      const p = hero(), step = p ? (p.comboStep || 1) : 1;
+      if (p && p.state === 'throw') { whoosh(500, 2600, 0.3, 0.15, 1); whoosh(2600, 700, 0.25, 0.08, 1.4, 0.12); ring(rnd(1500, 1600), 0.35, 0.015, 0.05); }
+      else if (step >= 3) { whoosh(260, 1400, 0.32, 0.22, 0.9); tone('sine', 110, 55, 0.18, 0.08); ring(rnd(620, 680), 0.55, 0.025, 0.12); } // heavy cleave
+      else if (step === 2) { whoosh(900, 5200, 0.16, 0.16, 1.6); ring(rnd(1180, 1260), 0.35, 0.02, 0.06); } // sharp shing
+      else { whoosh(700, 3800, 0.18, 0.15, 1.3); ring(rnd(980, 1060), 0.3, 0.018, 0.07); } // fast swish
+    },
+    selvaris: () => tone('sine', 1760, 1760, 0.35, 0.06),   // the single clear cold tone. Nothing else uses it.
+    hit: () => { noise(0.035, 0.12, 2500, 'highpass'); ring(rnd(430, 470), 0.45, 0.05); tone('sine', 160, 60, 0.12, 0.09); whoosh(3000, 1500, 0.08, 0.05, 2); }, // steel on armour
+    stomp: () => tone('square', 260, 620, 0.1, 0.06),
+    ember: () => tone('triangle', 1250, 1500, 0.06, 0.05),
+    fragment: () => { tone('triangle', 880, 880, 0.1, 0.05); tone('triangle', 1320, 1320, 0.16, 0.05, 0.09); },
+    hurt: () => tone('sawtooth', 220, 70, 0.25, 0.06),
+    slam: () => { noise(0.3, 0.28, 240); tone('sine', 85, 32, 0.4, 0.2); ring(rnd(210, 230), 0.8, 0.04, 0.02); whoosh(400, 120, 0.35, 0.08, 0.8); }, // heavy boom with a metal shudder
+    crack: () => noise(0.3, 0.2, 900),
+    save: () => { [523, 659, 784].forEach((f, i) => tone('triangle', f, f, 0.4, 0.04, i * 0.08)); },
+    door: () => noise(0.4, 0.1, 300),
+    dash: () => noise(0.12, 0.08, 1800, 'bandpass'),
+    mount: () => tone('triangle', 400, 600, 0.15, 0.05),
+    bolt: () => { tone('sawtooth', 700, 300, 0.3, 0.04); noise(0.3, 0.08, 1500); },
+    menu: () => tone('triangle', 660, 660, 0.05, 0.04)
+  };
+  Audio.play = function (name) {
+    if (Audio.muted || !Audio.ctx || !SFX[name]) return;
+    try { SFX[name](); } catch (e) { /* audio is optional */ }
+  };
+  G.Audio = Audio;
+
+  /* ---------- saves: localStorage, versioned, wrapped in try/catch ---------- */
+  const SAVE_VERSION = 1;
+  const Save = {
+    key(admin) { return admin ? 'wondervault_admin_save_v1' : 'wondervault_save_v1'; },
+    load(admin) {
+      try {
+        const raw = localStorage.getItem(Save.key(admin));
+        if (!raw) return null;
+        const data = JSON.parse(raw);
+        if (!data || data.version !== SAVE_VERSION) return null;   // future: migrate older versions here
+        return data;
+      } catch (e) { return null; }
+    },
+    write(state, admin) {
+      try {
+        state.version = SAVE_VERSION;
+        state.savedAt = Date.now();
+        localStorage.setItem(Save.key(admin), JSON.stringify(state));
+        return true;
+      } catch (e) { return false; }
+    },
+    clear(admin) { try { localStorage.removeItem(Save.key(admin)); } catch (e) { /* ignore */ } },
+    fresh() {
+      return {
+        version: SAVE_VERSION, room: 'stair', spawn: null, spawnRoom: 'stair',
+        hp: G.CONFIG.hearts.max, embers: 0, emberProgress: 0,
+        fragments: [], collected: [], lit: [], visited: [],
+        courser: { room: 'stair', x: null, y: null, mounted: false },
+        playTime: 0
+      };
+    }
+  };
+  G.Save = Save;
+})();
+</script>

@@ -1,0 +1,65 @@
+<script>
+/* Chapters.html: the chapter list, chapter test links, and downloading each chapter's art in time. Loaded last.
+   Test link: add ?chapter=1 (or 2, 3, 4) to the end of the game's web address. Only the studio account can use it. */
+(function () {
+  const G = window.GAME, $ = (id) => document.getElementById(id);
+  const CHAPTERS = G.CHAPTERS = [
+    { n: 1, name: 'The Wild Wakes', built: true, step: 'waking' },     // tutorial, Wild Wakes stages, serpent, cliff fall
+    { n: 2, name: 'Astrea and Selvaris', built: true, step: 'ruins' }, // only the Ruins exist so far
+    { n: 3, name: 'Pawlouria', built: false },
+    { n: 4, name: 'The Wondervault', built: true, vault: true }
+  ];
+  const NEEDS = { Prologue: 'story', Play: 'vault' };
+
+  /** Shows the loading screen only when a chapter's art has not arrived yet. */
+  function bring(name) {
+    if (WV.has(name)) return Promise.resolve();
+    $('loadText').textContent = 'Loading…'; G.UI.loadProgress(0); $('loading').classList.remove('hidden');
+    return WV.ready((p) => G.UI.loadProgress(p), name).then(() => G.UI.loadDone());
+  }
+  window.addEventListener('load', () => {
+    if (!G.game) return;
+    const sm = G.game.scene, start0 = sm.start; let turn = 0;
+    sm.start = function (key, data) {
+      const need = NEEDS[key], mine = ++turn;
+      if (need === 'story') setTimeout(() => { const s = sm.getScene('Prologue'); if (s && s.step === 'ruins') WV.open('vault'); }, 1500); // the Wondervault comes next
+      if (!need || WV.has(need)) return start0.apply(sm, arguments);
+      bring(need).then(() => { if (mine === turn && G.session.playing) start0.call(sm, key, data); });
+      return sm;
+    };
+  });
+  /* New Game waits here for the story art (Prologue.html also waits, but without showing it) */
+  const game0 = G.startGame;
+  G.startGame = function (opts) {
+    const sv = opts.load ? G.Save.load(!!opts.admin) : null, story = !sv || (sv.pro && !sv.pro.done), args = arguments;
+    if (!story || WV.has('story')) return game0.apply(G, args);
+    bring('story').then(() => setTimeout(() => game0.apply(G, args), 0));
+  };
+  /* on the homepage: quietly fetch what this player needs next */
+  const title0 = G.UI.showTitle;
+  G.UI.showTitle = function () {
+    title0.apply(G.UI, arguments);
+    const sv = G.Save.load(false); WV.open(sv && !(sv.pro && !sv.pro.done) ? 'vault' : 'story');
+    if (window.WV_CHAPTER) askChapter();
+  };
+
+  /** Starts a chapter as an admin test run (its own save slot, the player's save is never touched). */
+  G.openChapter = function (n) {
+    const c = CHAPTERS.find((x) => x.n === n); if (!c) return;
+    if (!c.built) { G.UI.modal('Chapter ' + c.n + ', ' + c.name + ', is not built yet.', [{ label: 'OK' }]); return; }
+    const st = Object.assign(G.Save.fresh(), { pro: { step: c.step || 'ruins', done: !!c.vault } }), load0 = G.Save.load;
+    G.Save.load = (admin) => (admin ? st : load0.call(G.Save, admin)); // hand this fresh start to startGame once
+    const back = () => { G.Save.load = load0; };
+    const game = () => { try { game0.call(G, { admin: true, load: true }); } finally { back(); } };
+    if (c.vault || WV.has('story')) game(); else { back(); bring('story').then(() => setTimeout(() => { G.Save.load = (admin) => (admin ? st : load0.call(G.Save, admin)); game(); }, 0)); }
+  };
+  function askChapter() {
+    const n = window.WV_CHAPTER; window.WV_CHAPTER = 0; // once per visit
+    if (!G.util.isAppsScript()) return;
+    google.script.run.withSuccessHandler((r) => {
+      const c = CHAPTERS.find((x) => x.n === n); if (!r || !r.ok || !c) return;
+      G.UI.modal('Chapter ' + c.n + ': ' + c.name + '<br><small>Test run with its own save slot.</small>', [{ label: 'Start', fn: () => { G.Audio.unlock(); G.openChapter(n); } }, { label: 'Homepage' }]);
+    }).checkAdmin();
+  }
+})();
+</script>

@@ -1,0 +1,292 @@
+<script>
+/* His title screen pictures: bg = the painting, glow = the light, stars = the twinkling stars */
+window.GAME.HOME_ART = {
+  cymon: WV.url('images/home/cymon.webp'),
+  bg: WV.url('images/home/bg.webp'),
+  glow: WV.url('images/home/glow.webp'),
+  stars: WV.url('images/home/stars.webp')
+};
+</script>
+<style>
+  /* Home.html: the title screen painting (Astrea holding the light), with Cymon floating in it */
+  #home { position: absolute; inset: 0; z-index: 19; overflow: hidden; background: #03060f; }
+  #home canvas, #home img { position: absolute; display: block; }
+  #home canvas { inset: 0; width: 100%; height: 100%; }
+  body.at-home #game { visibility: hidden; }
+  body.at-home #title { inset: auto; left: var(--hl); top: var(--ht); width: var(--hw); bottom: 0; justify-content: flex-start; background: none !important; }
+  body.at-home #title .logo { width: 100%; margin: 0 0 var(--hg); text-shadow: none; }
+  body.at-home .logo-art { width: 100%; margin: 0; }
+  body.at-home .logo-sub { display: none; }
+  body.at-home #title .version { position: fixed; color: #8ea3c9; opacity: .7; }
+  #title .menu { width: 100%; }
+  #title .menu-btn { width: min(280px, 100%); min-width: 0; letter-spacing: 2px; color: #dfe9fb; background: linear-gradient(180deg, rgba(20,34,74,.72), rgba(6,11,30,.82));
+    border: 1px solid rgba(168,196,240,.5); border-radius: 2px; box-shadow: inset 0 0 0 3px rgba(4,8,22,.55), inset 0 0 0 4px rgba(150,180,230,.16), 0 4px 16px rgba(0,2,12,.55); text-shadow: 0 1px 4px #000; }
+  #title .menu-btn:hover, #title .menu-btn:focus { color: #fff; border-color: #d8e8ff; box-shadow: inset 0 0 0 3px rgba(4,8,22,.4), inset 0 0 18px rgba(120,175,255,.4), 0 0 20px rgba(110,170,255,.5); }
+  #title .menu-btn:disabled { opacity: .45; }
+  #title .save-info { color: #a9bbdd; text-shadow: 0 1px 4px #000; }
+  @media (max-height: 480px) { #title .menu-btn { font-size: 14px; letter-spacing: .5px; padding: 7px 4px; } }
+  body.home-up #title .menu { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  body.home-up #title .menu-btn { font-size: 15px; padding: 11px 6px; } body.home-up #title .save-info { grid-column: 1 / -1; }
+  /* the shard in the A: soft pulse, then a burst of light when hovered, or tapped / clicked to keep it on */
+  .logo-shard::before { content: ''; position: absolute; left: 50%; top: 50%; width: 900%; aspect-ratio: 1; transform: translate(-50%,-50%) scale(.4); opacity: 0; pointer-events: none; mix-blend-mode: screen;
+    transition: opacity .3s, transform .4s; background: radial-gradient(circle, rgba(255,236,180,1) 0, rgba(255,186,70,.75) 14%, rgba(255,140,30,.28) 36%, rgba(255,120,20,0) 68%); }
+  .logo-shard::after { content: ''; position: absolute; left: 50%; top: 50%; width: 1100%; height: 9%; transform: translate(-50%,-50%) scaleX(.2); opacity: 0; pointer-events: none; mix-blend-mode: screen;
+    transition: opacity .3s, transform .5s; background: radial-gradient(ellipse, rgba(255,244,210,1), rgba(255,180,70,.5) 40%, rgba(255,150,40,0) 72%); }
+  .logo-shard img { position: relative; z-index: 1; }
+  .logo-shard:hover::before, .logo-shard.on::before { opacity: 1; transform: translate(-50%,-50%) scale(1); animation: shardFlare 1.6s ease-in-out .4s infinite alternate; }
+  .logo-shard:hover::after, .logo-shard.on::after { opacity: 1; transform: translate(-50%,-50%) scaleX(1); }
+  .logo-shard:hover img, .logo-shard.on img { animation: none; transform: scale(1.25);
+    filter: brightness(2.6) saturate(1.15) drop-shadow(0 0 5px #fff3cf) drop-shadow(0 0 14px #ffc14d) drop-shadow(0 0 34px #ff9a1f); }
+  /* the opening: painting and logo first, the menu appears after the first tap, which also lets the music start */
+  #gate { display: none; } #gateText { display: none; width: 100%; text-align: center; padding-top: 14px; font-size: clamp(16px, 2.1vw, 24px); letter-spacing: 3px; color: #e6effe; text-shadow: 0 0 14px rgba(130,185,255,.9), 0 1px 4px #000; animation: gatePulse 1.7s ease-in-out infinite alternate; }
+  body.home-gate #gate { display: block; position: fixed; inset: 0; z-index: 60; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+  body.home-gate #gateText { display: block; } body.home-gate #title .menu { display: none !important; }
+  body.gate-open #title .menu { animation: gateMenu .7s ease-out both; }
+  @keyframes gatePulse { from { opacity: .45; } to { opacity: 1; } }
+  @keyframes gateMenu { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes shardFlare { to { transform: translate(-50%,-50%) scale(1.18); } }
+</style>
+<script>
+/* Home.html: animated title screen.
+   v0.9.8 Cymon floats lower, in the middle of the eclipse (setting: low).
+   v0.9.7 Cymon uses Cyrus's own floating picture; the added light outline is gone, because the picture has its own.
+   v0.9.6 Opens with "Tap to begin": browsers only allow music after a tap or key, so the menu and the song now start together.
+   v0.4.2  Moon magic: an eclipse behind Cymon and crescents of moonlight, instead of the ribbons.
+   v0.4.1  Smaller Cymon; ribbons of light, mist and sparkles pass in front of him.
+   v0.4.0  Astrea painting; light that pulses and drifts; twinkling stars; Cymon floating and lit by the light; brighter logo shard.
+   Everything is drawn in one small shader over the painting. No WebGL = the still painting with a soft pulsing glow. */
+(function () {
+  const G = window.GAME, UI = G.UI, $ = (id) => document.getElementById(id), ART = G.HOME_ART;
+  G.VERSION = '0.10.0';
+  /* ---------- numbers you can change (positions are in painting pixels, 2576 x 1438) ---------- */
+  const H = G.CONFIG.home = {
+    light: { x: 1730, y: 1030, size: 1.12, pulse: 0.24, speed: 1.5, drift: 1 },   // SAFE: size, how strong / fast it pulses, how much it swirls
+    cymon: { tall: 104, low: 22, size: 160, bob: 11, sway: 5 }, // SAFE: Cymon's height, how low he floats (bigger = lower), size of the eclipse and crescents, float height, tilt in degrees
+    magic: 1,                                                                     // SAFE: eclipse, crescents, mist and moon dust around Cymon (0 = off, 1 = full)
+    twinkle: 1                                                                    // SAFE: 0 = still stars, 2 = very sparkly
+  };
+  const PW = 2576, PH = 1438;
+  /* stars painted on the dress and the magic: x, y, size */
+  const STARS = [2049,1076,40,1346,1052,32,2240,947,20,2025,839,32,1456,1258,23,1202,1143,17,1370,1117,16,2176,1024,12,1585,1117,15,2157,916,14,1909,859,16,796,1299,8,2538,1425,10,1552,1084,7,2267,899,14,147,1067,6,803,1353,7,111,625,7,1022,1101,6,1208,1249,6,152,1099,4,115,1042,6,2522,38,6,171,698,5,255,241,6,620,1148,4,2449,1117,7,526,1076,6,964,778,4,554,207,6,730,1414,5,58,151,7,950,35,5,1922,978,5,36,306,8,69,429,4,593,1029,6,792,863,5,161,1116,5,131,596,4,1369,1247,10,2546,837,6,747,1262,7,2535,1089,5,2212,855,4,118,144,4,726,626,5,881,814,4,195,209,4,434,752,4,2529,1087,5,2525,1317,6,248,96,5,1378,1196,3,148,543,4,958,1388,6,1042,81,4,646,1101,4,499,951,5,530,936,5,188,1156,3,999,799,4,624,1293,7,60,917,4,1387,1239,3,865,1325,5,1895,1130,5,2470,1390,4,1884,1127,5,142,435,6,99,564,4,2163,996,3,53,551,4,88,969,5,414,863,4,314,346,4,854,1297,6,982,1116,4,141,489,6,726,1234,5,2167,981,4,478,429,4,912,824,4,2428,1403,3,630,1165,3,2519,741,4,889,1057,5,633,1193,3,2238,903,4,2110,858,4,62,510,3,529,1372,4,2071,915,3,1885,1132,3,2547,853,3,2540,1393,5,2492,814,4,2115,1019,3,910,1372,4,512,1297,3,91,145,6,481,513,5,1916,1118,4,917,1090,4,1164,1266,4,2010,957,4,1304,1239,3,1896,879,3,850,760,3,113,204,3,588,216,4,1280,1231,5,241,1166,4,1177,1194,4,1346,1248,3,1074,1117,4,1840,892,3,2521,773,4,558,1023,4,612,253,4,782,723,4,503,446,3,14,215,4,140,483,3,589,119,4,502,304,3,500,1264,4,57,1330,3,1286,787,3,262,515,4,235,312,4,2540,1068,4,83,1331,4,1835,892,4,584,1280,4,45,357,5,1270,1233,3,759,1234,3,139,673,3,106,118,3,176,1196,3,1473,1015,3,2458,806,4,2323,1274,4,2104,1034,3,174,1142,3,35,838,5,924,712,4,743,1398,4,290,1208,3,564,1134,6,2125,852,3,2198,871,5,2211,901,3,1968,1108,4,207,650,4,1661,922,16,1662,1215,12,1956,920,28,1489,1168,44];
+  /* middle of every star in his star picture: x, y (each gets its own rhythm) */
+  const SKY = [1412,520,820,681,1322,602,467,704,694,576,1682,582,1238,464,1301,393,792,758,1493,489,975,465,907,636,1423,460,566,655,1436,557,1197,410,716,633,975,722,878,606,1208,515,1342,461,1517,448,717,748,1494,455,638,601,722,702,1287,497,1170,704,898,739,1124,744,1356,576,543,699,1250,631,1190,638,1258,536,1266,627,599,650,1412,475,1239,615,1124,602,1374,443,1340,476,1091,626,1057,736,1371,470,888,502,1089,537,1290,441,1147,766,1278,399,1132,532,1299,443,745,520,991,527,1032,618,985,459,539,688,957,487,1369,482,1103,673,931,492];
+
+  const home = document.createElement('div'); home.id = 'home'; home.className = 'hidden';
+  $('app').insertBefore(home, $('title'));
+  const still = document.createElement('img'); still.alt = ''; still.src = ART.bg; home.appendChild(still);
+  const cv = document.createElement('canvas'); home.appendChild(cv);
+  const view = { x: 0, y: 0, s: 1 };
+
+  /** Where the painting, the logo and the buttons go for this screen shape. */
+  function layout() {
+    const W = window.innerWidth, Hh = window.innerHeight, up = Hh > W * 1.05, b = document.body, css = (k, v) => b.style.setProperty(k, Math.round(v) + 'px');
+    b.classList.toggle('home-up', up);
+    if (up) {   // upright phone: painting on top, logo and buttons under her hand
+      const s = view.s = Math.max(W / 1250, Hh * 0.58 / PH); view.x = W / 2 - 1735 * s; view.y = 0;
+      const w = Math.min(W - 36, 430); css('--hw', w); css('--hl', (W - w) / 2); css('--ht', Math.min(1405 * s, Hh - w * 0.36 - 190)); css('--hg', 16);
+    } else {    // sideways: logo top left like his guide, buttons under it, Astrea on the right
+      const s = view.s = Math.max(W / PW, Hh / PH), extra = PW * s - W; view.x = -extra * 0.62; view.y = -(PH * s - Hh) * 0.3;
+      const room = view.x + 1180 * s - 20, w = Math.min(860 * s, room * 0.94), mid = Math.max(w / 2 + 14, view.x + 580 * s);
+      const top = Hh < 480 ? 14 : view.y + 232 * s; css('--hw', w); css('--hl', mid - w / 2); css('--ht', top); css('--hg', Hh < 480 ? 6 : Math.max(16, 74 * s));
+    }
+    still.style.left = view.x + 'px'; still.style.top = view.y + 'px'; still.style.width = PW * view.s + 'px';
+    const d = Math.min(window.devicePixelRatio || 1, 1.5), k = Math.min(1, 1920 / (W * d)); cv.width = Math.round(W * d * k); cv.height = Math.round(Hh * d * k);
+  }
+
+  const FRAG = `#version 300 es
+  precision highp float; out vec4 o;
+  uniform vec2 res, off; uniform float px, t, tw; uniform vec4 L, C; uniform vec2 M;
+  uniform sampler2D bg, glow, stars, spots, cym, beatmap;
+  const vec2 P = vec2(2576., 1438.);
+  float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f); return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + 1.), f.x), f.y); }
+  mat2 rot(float a) { float s = sin(a), c = cos(a); return mat2(c, -s, s, c); }
+  vec3 screen(vec3 a, vec3 b) { return 1. - (1. - clamp(a, 0., 1.)) * (1. - clamp(b, 0., 1.)); }
+  float blink(float ph, float sp) { return pow(.5 + .5 * sin(t * sp + ph * 6.283), 3.); }
+  /* his first picture, twice, turning opposite ways and wobbling like smoke */
+  vec3 light(vec2 p, float beat) {
+    vec2 d = p - L.xy; float r = length(d) / 330.;
+    vec2 w = (vec2(n(d / 90. + t * .35), n(d / 90. + 40. - t * .3)) - .5) * 46. * M.x * smoothstep(.12, .7, r);
+    float s = L.z * (1. + .07 * beat); vec2 c = vec2(1040., 565.), z = vec2(2080., 1136.);
+    vec3 a = textureLod(glow, (rot(t * .11 * M.x) * (d + w) / s + c) / z, 1.6).rgb, b = textureLod(glow, (rot(-t * .16 * M.x + 2.1) * (d - w) / (s * 1.16) + c) / z, 2.4).rgb;
+    return max(max(a, b * .8) - .025, 0.) * (1. + M.y * beat);
+  }
+  /* his second picture laid over the painting; every area twinkles on its own rhythm */
+  vec3 sky(vec2 p, vec2 at, float s, float a, float seed) {
+    vec2 q = rot(a) * (p - at) / s + vec2(1060., 585.), u = q / vec2(2080., 1136.);
+    if (u.x < .02 || u.x > .98 || u.y < .02 || u.y > .98) return vec3(0);
+    vec2 b = texture(beatmap, u).rg; float k = blink(b.r * 5. + seed * .37, 1. + 1.7 * b.g);
+    return max(texture(stars, u).rgb - .05, 0.) * mix(.55, .12 + 1.7 * k, min(tw, 1.));
+  }
+  /* moon magic. A crescent blade of moonlight: sharp bright outer edge, soft inner fade, pointed tips. mid = where it points, len = half its length */
+  float crescent(vec2 q, float R, float mid, float len, float thick) {
+    float r = length(q), a = abs(mod(atan(q.y, q.x) - mid + 3.1416, 6.2832) - 3.1416) / len; if (a >= 1.) return 0.;
+    float w = thick * pow(1. - a * a, 1.5), d = R - r, px1 = .006;
+    return smoothstep(-px1, px1, d) * exp(-max(d, 0.) / max(w * .55, .001)) * smoothstep(0., .25, 1. - a) * (.35 + .65 * (1. - a * a)) + .22 * exp(-abs(d) / .035) * (1. - a) * (1. - a);
+  }
+  /* the eclipse hanging behind him: a dark moon with a burning silver edge */
+  vec3 eclipse(vec3 c, vec2 p, vec2 at, float beat, float k) {
+    vec2 q = (p - at) / C.x; float r = length(q), R = .60, a = atan(q.y, q.x); if (r > 2.4) return c;
+    vec2 dir = q / max(r, .001); float disc = smoothstep(R + .008, R - .012, r);
+    float moon = n(q * 5. + 9.) * .6 + n(q * 11.) * .4;
+    vec3 dark = mix(vec3(.035, .06, .17), vec3(.11, .17, .36), moon * .7 + .3 * smoothstep(.2, R, r));
+    c = mix(c, dark, disc * .88 * min(k, 1.));
+    float ray = n(dir * 3.2 + vec2(t * .10, 5.)) * n(dir * 8. + vec2(9., -t * .16)), out_ = max(r - R, 0.);
+    float hot = .55 + .45 * cos(a + 2.2 + .25 * sin(t * .3));                                // one side burns brighter, like the last sliver of a sun
+    float cor = exp(-abs(r - R) / .012) * (.75 + .6 * hot) + exp(-out_ / (.05 + .42 * ray)) * (1. - disc) * (.45 + .55 * hot) + disc * exp(-(R - r) / .07) * .35 * hot;
+    vec2 g = q - R * vec2(cos(-2.2), -sin(2.2)); float flare = exp(-dot(g, g) / .004) + .6 * exp(-abs(g.x) / .16 - abs(g.y) / .008) + .6 * exp(-abs(g.y) / .22 - abs(g.x) / .008);
+    return screen(c, (vec3(.74, .86, 1.) * cor * (1. + .22 * beat) + flare * (.8 + .3 * beat)) * k);
+  }
+  /* crescents sweeping slowly round him; the big one passes in front, low, never over his face */
+  vec3 blades(vec3 c, vec2 p, vec2 at, float side, float k) {
+    vec2 q = (p - at) / C.x; if (dot(q, q) > 1.6) return c; float v;
+    if (side < 0.) v = crescent(q, .80, t * .22 + 3.6, .75, .045) * .8 + crescent(q, .93, -t * .15 + .6, .55, .035) * .55;
+    else { vec2 f = vec2(q.x, (q.y - .02) * 1.55); v = crescent(f, .47, 1.5708 + .42 * sin(t * .55), 1.15, .17) * (.72 + .28 * sin(t * .9)); }
+    return screen(c, mix(vec3(.60, .74, 1.), vec3(1.), min(v, 1.)) * v * k);
+  }
+  /* mist curling up over his legs, and small sparkles drifting up past him */
+  vec3 veil(vec3 c, vec2 p, vec2 at, float beat, float k) {
+    vec2 q = (p - at) / C.x; if (dot(q, q) > 1.2 || k <= 0.) return c;
+    vec2 mq = q * 2.6 + vec2(t * .12, t * .30), mw = vec2(n(mq + 3.), n(mq + 17.)) * 1.5; float m = n(mq + mw) * .6 + n(mq * 2.3 + mw - t * .1) * .3 + n(mq * 5.) * .1;
+    float fog = smoothstep(.34, .78, m) * smoothstep(.02, .34, q.y) * smoothstep(.62, .40, length(q)) * (.62 + .15 * beat);
+    c = mix(c, max(c, vec3(.58, .74, 1.)), min(fog * k, .9)); vec3 v = vec3(0);
+    for (int i = 0; i < 9; i++) {
+      float f = float(i), s = h(vec2(f, 7.)), life = fract(t * (.10 + .08 * s) + h(vec2(f, 3.)));
+      vec2 w = q - vec2((h(vec2(f, 1.)) - .5) * .8 + .07 * sin(t * (.7 + s) + f * 2.), .46 - .95 * life); float z = .010 + .016 * s;
+      float star = exp(-dot(w, w) / (z * z)) + .55 * exp(-abs(w.x) / (z * 1.5) - abs(w.y) / (z * .22)) + .55 * exp(-abs(w.y) / (z * 1.5) - abs(w.x) / (z * .22));
+      v += vec3(.80, .91, 1.) * star * sin(life * 3.1416) * (.55 + .45 * sin(t * (2. + 2. * s) + f));
+    }
+    return screen(c, v * k);
+  }
+  void main() {
+    vec2 p = (vec2(gl_FragCoord.x, res.y - gl_FragCoord.y) * px - off), u = p / P;
+    float beat = sin(t * L.w) * .65 + sin(t * L.w * 2.3 + 1.) * .25 + (n(vec2(t * 1.7, 3.)) - .5) * .5;
+    vec3 c = texture(bg, clamp(u, .001, .999)).rgb;
+    /* painted stars twinkle in place */
+    vec4 sp = texture(spots, u); vec2 own = sp.gb / max(sp.a, .01); float k = blink(own.x * 7., 1. + own.y * 2.6);
+    vec3 spark = max(c - textureLod(bg, u, 4.5).rgb - .02, 0.); c += spark * sp.a * tw * mix(-.8, 1.9, k);   // only the star itself changes, not the cloth around it
+    vec2 d = p - L.xy; float r = length(d);
+    /* the light breathes on her hands, dress and armour */
+    c *= 1. + M.y * beat * 1.15 * exp(-r * r / 210000.);
+    /* his second picture: on the magic, and on both sides of the dress */
+    float dress = smoothstep(1190., 980., p.x) + smoothstep(2230., 2360., p.x) * smoothstep(620., 800., p.y);
+    vec3 st = sky(p, L.xy + vec2(6. * sin(t * .3), 5. * cos(t * .37)), .92, .03 * sin(t * .21), 1.);
+    st += dress * (sky(p, vec2(560., 960.), 1.05, -.95, 4.) + sky(p, vec2(330., 420.), .9, -1.25, 7.) * .8 + sky(p, vec2(2420., 1160.), .7, .9, 11.) * .8) * .85;
+    /* Cymon floats: up and down, slight tilt */
+    vec2 cc = vec2(L.x + 5. * sin(t * .53), L.y - 17. + ${H.cymon.low.toFixed(1)} + C.y * sin(t * 1.05)); float ang = C.z * sin(t * .8 + .6);
+    /* he blocks some light: a soft shadow on her palm, smaller and darker when he sinks */
+    vec2 sh = (p - vec2(cc.x + 62., 1262.)) / vec2(175. - 14. * sin(t * 1.05), 60.); c *= 1. - (.34 + .08 * sin(t * 1.05)) * exp(-dot(sh, sh) * 1.4);
+    vec3 g = light(p, beat); c = screen(c, g * .84); c = screen(c, st);
+    c = blades(eclipse(c, p, vec2(L.x, L.y - 6.), beat, C.w), p, vec2(L.x, L.y - 6.), -1., C.w);   // the eclipse and far crescents, behind him
+    const float TALL = ${(H.cymon.tall * 1.024).toFixed(1)}; vec2 q = rot(ang) * (p - cc) / TALL + .5;
+    if (q.x > .01 && q.x < .99 && q.y > .01 && q.y < .99) {
+      vec4 s = textureLod(cym, q, max(0., log2(512. * px / TALL) - .35)); float a = s.a; // his own picture, with its own painted edge light
+      vec3 b = s.a > .01 ? s.rgb / s.a : vec3(0);
+      float up = smoothstep(.95, .45, q.y);
+      vec3 amb = mix(vec3(.94, 1.0, 1.18), vec3(.80, .85, 1.02), up) * (1. + .12 * beat);    // cool light from her palm below, moonlight above
+      vec3 fig = b * amb;
+      fig = screen(fig, g * .08); // a little mist drifts in front
+      c = mix(c, fig, a);
+      c = screen(c, st * a * .8);
+    }
+    c = blades(veil(c, p, cc, beat, C.w), p, cc, 1., C.w);                         // near crescent, mist and moon dust pass in front of him
+    /* upright phones: the painting melts into the dark under the logo */
+    c = mix(c, vec3(.012, .024, .06), smoothstep(1180., 1430., p.y) * step(res.x * 1.05, res.y));
+    c += (h(gl_FragCoord.xy + t) - .5) / 255.;
+    o = vec4(c, 1.);
+  }`;
+
+  /* ---------- pictures ---------- */
+  const load = (src) => new Promise((ok) => { const i = WV.image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
+  function spotCanvas() {   // red = star, green / blue = its own rhythm
+    const c = document.createElement('canvas'), k = 0.5; c.width = PW * k; c.height = PH * k; const x = c.getContext('2d'); x.scale(k, k);
+    for (let i = 0; i < STARS.length; i += 3) {
+      const r = STARS[i + 2] * 0.62 + 5, a = (i * 97) % 256, b = (i * 53) % 256, g = x.createRadialGradient(STARS[i], STARS[i + 1], 0, STARS[i], STARS[i + 1], r);
+      g.addColorStop(0, 'rgb(255,' + a + ',' + b + ')'); g.addColorStop(0.6, 'rgb(230,' + a + ',' + b + ')'); g.addColorStop(1, 'rgba(0,' + a + ',' + b + ',0)');
+      x.fillStyle = g; x.beginPath(); x.arc(STARS[i], STARS[i + 1], r, 0, 7); x.fill();
+    }
+    return c;
+  }
+  function beatCanvas() {   // every spot copies the rhythm of its nearest star, so no star is ever cut in half
+    const c = document.createElement('canvas'), w = c.width = 260, h = c.height = 142, x = c.getContext('2d'), d = x.createImageData(w, h);
+    for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+      let best = 1e9, k = 0; for (let s = 0; s < SKY.length; s += 2) { const a = SKY[s] / 8 - i, b = SKY[s + 1] / 8 - j, q = a * a + b * b; if (q < best) { best = q; k = s; } }
+      const o = (j * w + i) * 4; d.data[o] = (k * 71) % 256; d.data[o + 1] = (k * 43 + 90) % 256; d.data[o + 3] = 255;
+    }
+    x.putImageData(d, 0, 0); return c;
+  }
+  async function cymonCanvas() { // his floating picture, in the middle of a square
+    const img = await load(ART.cymon), c = document.createElement('canvas'); c.width = c.height = 512;
+    const x = c.getContext('2d'), w = img ? img.width * 500 / img.height : 0; x.imageSmoothingQuality = 'high'; if (img) x.drawImage(img, (512 - w) / 2, 6, w, 500); return c;
+  }
+
+  let gl = null, u = {}, raf = 0, t0 = 0, last = 0, on = false;
+  async function build() {
+    gl = cv.getContext('webgl2', { alpha: false, antialias: false, powerPreference: 'low-power' });
+    if (!gl) return fallback();
+    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
+    try {
+      const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, '#version 300 es\nvoid main() { vec2 v = vec2(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ? 3. : -1.); gl_Position = vec4(v, 0., 1.); }')); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, FRAG));
+      gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); gl.useProgram(p);
+      ['res', 'off', 'px', 't', 'tw', 'L', 'C', 'M', 'bg', 'glow', 'stars', 'spots', 'cym', 'beatmap'].forEach((k) => { u[k] = gl.getUniformLocation(p, k); });
+      const [bg, glow, stars, cy] = await Promise.all([load(ART.bg), load(ART.glow), load(ART.stars), cymonCanvas()]);
+      if (!bg || !glow || !stars) throw new Error('a picture did not load');
+      [['bg', bg], ['glow', glow], ['stars', stars], ['spots', spotCanvas()], ['cym', cy], ['beatmap', beatCanvas()]].forEach(([k, im], i) => {
+        gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture()); gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T].forEach((w) => gl.texParameteri(gl.TEXTURE_2D, w, gl.CLAMP_TO_EDGE));
+        gl.uniform1i(u[k], i);
+      });
+      cv.addEventListener('webglcontextlost', () => { gl = null; fallback(); });
+      G.Home.ready = true; if (on) tick(performance.now());
+    } catch (e) { console.warn('Home screen effects are off:', e.message); gl = null; fallback(); }
+  }
+  function fallback() {   // very old devices: the painting, with his glow picture pulsing on top
+    cv.style.display = 'none'; const g = document.createElement('img'); g.src = ART.glow; g.style.cssText = 'mix-blend-mode:screen;animation:shardPulse 3s infinite'; home.appendChild(g);
+    G.Home.place = () => { const s = view.s * H.light.size; g.style.width = 2080 * s + 'px'; g.style.left = view.x + H.light.x * view.s - 1040 * s + 'px'; g.style.top = view.y + H.light.y * view.s - 565 * s + 'px'; }; G.Home.place();
+  }
+  const calm = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function draw(sec) {
+    const s = cv.width / window.innerWidth, l = H.light, c = H.cymon, k = calm ? 0.35 : 1; gl.viewport(0, 0, cv.width, cv.height);
+    gl.uniform2f(u.res, cv.width, cv.height); gl.uniform1f(u.px, 1 / (s * view.s)); gl.uniform2f(u.off, view.x / view.s, view.y / view.s); gl.uniform1f(u.t, sec * k);
+    gl.uniform1f(u.tw, H.twinkle);
+    gl.uniform4f(u.L, l.x, l.y, l.size, l.speed); gl.uniform4f(u.C, c.size, c.bob, c.sway * Math.PI / 180, H.magic); gl.uniform2f(u.M, l.drift, l.pulse); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  function tick(now) {
+    cancelAnimationFrame(raf); if (!on || !gl || !G.Home.ready) return;
+    raf = requestAnimationFrame(tick); if (document.hidden || now - last < 30) return;   // about 30 pictures a second is plenty and saves battery
+    last = now; draw((now - t0) / 1000);
+  }
+  G.Home = { ready: false, layout, draw };
+
+  /* ---------- show it with the title, hide it when a game starts ---------- */
+  const show0 = UI.showTitle, hide0 = UI.hideTitle;
+  const fit = () => { if (!on) return; layout(); if (G.Home.place) G.Home.place(); };
+  /* ---------- the opening: one tap or key starts the music and shows the menu ---------- */
+  const gate = document.createElement('div'); gate.id = 'gate'; $('app').appendChild(gate);
+  const gateText = document.createElement('div'); gateText.id = 'gateText'; $('title').querySelector('.logo').insertAdjacentElement('afterend', gateText);
+  gateText.textContent = window.matchMedia && matchMedia('(pointer: coarse)').matches ? 'Tap to begin' : 'Click or press any key';
+  let gated = true; const cls = document.body.classList;
+  function openGate(e) {
+    if (!cls.contains('home-gate')) return; gated = false; G.Audio.unlock(); if (G.Music) G.Music.tick();
+    cls.remove('home-gate'); cls.add('gate-open'); setTimeout(() => cls.remove('gate-open'), 900);
+    if (e && e.type === 'keydown') { const b = $('title').querySelector('.menu-btn:not(:disabled)'); if (b) b.focus(); }
+  }
+  gate.addEventListener('click', openGate);
+  window.addEventListener('keydown', (e) => { // this key only opens the menu, it must not press a button in it
+    if (!cls.contains('home-gate') || e.metaKey || e.ctrlKey || e.altKey || /^(Escape|Tab|Shift|CapsLock|F\d+)$/.test(e.key)) return;
+    e.preventDefault(); e.stopImmediatePropagation(); openGate(e);
+  }, true);
+  UI.showTitle = function () {
+    if (gated && G.Music && G.Music.running()) gated = false; // sound is already allowed
+    cls.toggle('home-gate', gated);
+    on = true; home.classList.remove('hidden'); document.body.classList.add('at-home'); show0.apply(UI, arguments); $('versionText').textContent = 'v' + G.VERSION; fit();
+    if (!t0) t0 = performance.now(); tick(performance.now());
+    setTimeout(() => { if (on && G.game && G.game.scene.isActive('Title')) G.game.scene.pause('Title'); }, 60);   // the old title picture rests underneath
+  };
+  UI.hideTitle = function () { on = false; home.classList.add('hidden'); document.body.classList.remove('at-home', 'home-up', 'home-gate'); hide0.apply(UI, arguments); };
+  window.addEventListener('resize', fit); window.addEventListener('orientationchange', () => setTimeout(fit, 300));
+  const shard = document.querySelector('.logo-shard'); if (shard) shard.addEventListener('click', () => { G.Audio.unlock(); G.Audio.play('ember'); shard.classList.toggle('on'); });
+  build();
+})();
+</script>

@@ -1,0 +1,153 @@
+<script>
+/* =====================================================================
+   Config.html — every tunable number lives here.
+   Beginner notes: values marked SAFE are fine to experiment with.
+   Speeds are in pixels per second; 1 tile = 16 px.
+   ===================================================================== */
+window.GAME = window.GAME || {};
+GAME.VERSION = '0.2.20';
+
+GAME.CONFIG = {
+  view: { width: 640, height: 360, zoom: 2 },  // world pixels shown on screen; canvas is drawn at 2x for crisp sprites
+  tile: 16,
+  spriteScale: 0.5,          // sheets are stored at 2x game size
+  worldGravity: 900,         // enemies and items fall with this
+
+  player: {
+    idleFps: 6, // SAFE: idle poses shown per second (lower = slower and choppier, higher = smoother)
+    idleStep: 3, // SAFE: uses every 3rd drawn frame: 60 / 3 = 20 poses, a 3.3-second loop (1 = every frame, the old smooth look with idleFps 24)
+    footSink: 5, // SAFE: px his feet sink into the floor's top edge when standing (0 = right on top, 8 = deep in moss)
+    bodyW: 12, bodyH: 28,    // Cymon's collision box (he is ~32 px tall)
+    runSpeed: 150,           // SAFE: top running speed
+    accelGround: 700,        // SAFE: how fast he speeds up
+    decelGround: 900,        // SAFE: how fast he stops when you let go
+    skidAccel: 1500,         // turning around at speed
+    skidMinSpeed: 90,        // must be at least this fast to skid
+    airControl: 0.85,        // SAFE: 1 = full control in the air (GDD: 85%)
+    airDrag: 0.35,           // how much speed bleeds in the air with no input
+    jumpVelocity: 330,       // SAFE: jump strength (~3.8 tiles high)
+    jumpSpeedBonus: 40,      // extra jump when running at full speed (Mario feel)
+    gravityRise: 900,        // gravity while holding jump on the way up
+    gravityFall: 1800,       // gravity when falling or jump released (snappy)
+    maxFall: 420,            // terminal velocity
+    coyoteTime: 0.1,         // 6 frames: you can still jump just after leaving a ledge
+    jumpBuffer: 0.133,       // 8 frames: jump pressed just before landing still counts
+    dashSpeed: 280, dashTime: 0.18, dashCooldown: 0.45,
+    stompBounce: 260, stompBounceHeld: 360,
+    slamHover: 0.1, slamSpeed: 520, slamRadius: 30,
+    airStabSpeed: 380, airStabBounce: 300,
+    hurtKnockX: 140, hurtKnockY: 200,
+    iFrames: 1.5,            // GDD: 1.5 s flashing after a hit
+    hurtStun: 0.3,
+    stepUp: true             // walks up 1-tile steps on drifts and stairs
+  },
+
+  drift: { accelMul: 0.6, decelMul: 0.25, speedMul: 0.85 },  // old gold drifts are slippery
+
+  courser: { speedMul: 1.4, flutterTime: 0.45, flutterVy: -40, bodyW: 18, bodyH: 40, riderLift: 13, boltSpeed: 300 },
+
+  combat: {
+    combo: [               // normal attack = 2 hits. Active frames are 0-based within each animation
+      { anim: 'cymon_combo1', active: [2, 5], reach: 34, up: 6 },   // v0.2.30 swing: 2 = blade sweeping round, 3-4 = full reach, 5 = follow-through
+      { anim: 'cymon_combo2', active: [3, 5], reach: 38, up: 10 },   // v0.2.31 thrust: 3-5 = blade fully out
+      { anim: 'cymon_combo3hit', active: [4, 6], reach: 36, up: 18 }   // v0.2.33 overhead slash: 4-6 = blade coming down
+    ],
+    throw: { anim: 'cymon_combo3', throwFrame: 3, cooldown: 0.35,    // sword throw has its own button
+             spawnX: 29, spawnY: -17 },   // throwFrame 3 = first frame with an empty hand; spawn = where the blade was on frame 2 (px from his feet)
+    selvaris: { speed: 240, range: 48, spin: 0, fade: 0.2 },   // spin 0 = flies straight, point first
+    summonFrame: 1,        // combo 1 frame to start from when he is already holding the sword (frame 0 = the ready stance)
+    readyFrame: 42,        // (only used if the cymon_swing sheet is missing; the ready stance is now cymon_swing frame 0)
+                                 // cymon_combat sheet frame for the "holding Selvaris" pose (42 = air stab landing, last frame: reverse grip, blade low)
+    hitStop: 0.05
+  },
+
+    hearts: { max: 10, hitCost: 2 }, // values are half-hearts: 10 = 5 hearts, a hit costs 1 heart
+
+  enemies: {
+    shellcrawler: { speed: 30, flipTime: 6 },
+    emberfly: { amp: 10, freq: 2, drift: 24 },
+    rootgrip: { range: 30, telegraph: 0.45, attack: 0.35, cooldown: 1.0 }
+  },
+
+  // ---------------- v0.2.0 — World 1 systems (used by World.html) ----------------
+  voice: {                    // Cymon's voice clips (Voice.html). Hear each numbered clip: admin panel → VOICE
+    enabled: true,            // SAFE: false = no voice
+    volume: 0.9,              // SAFE: 0 to 1
+    map: {                    // SAFE: which clip numbers (0-24) play for each action; one is picked at random
+      throw: [28], slam: [30, 31],
+      jump: [25], kill: [29], hurt: [18, 19, 23], death: [24]
+    },
+    alternate: { slam: true },   // SAFE: take turns through the list instead of picking at random
+    chance: { jump: 1 },        // SAFE: 1 = every time (keeps busy actions from getting repetitive)
+    hardLanding: 380          // only falls faster than this say "Oof"
+  },
+  backdrop: {                 // painted background behind every stage except the boss den (Backdrop.html)
+    enabled: true,            // SAFE: false = the old dark background everywhere
+    overscan: 1.15,           // how much bigger than the screen the painting is drawn
+    parallax: 0.25,           // SAFE: 0 = painting stays still, 0.5 = moves more as you explore
+    tint: 0xAEB6B2,           // SAFE: darkens the painting so the level stands out (0xFFFFFF = full brightness)
+    light: { beam: 0.45, beamFront: 0.08, hole: 0.7, pool: 0.22, dustEvery: 180 }   // SAFE: light shaft strength
+  },
+  doubleJump: {               // press Jump again in the air
+    count: 1,                 // SAFE: extra jumps before landing (0 turns double jump off)
+    velocity: 300             // SAFE: strength of the air jump (ground jump is 330)
+  },
+    mana: { // counted in gems: the Selvaris throw costs one; melee is free
+      max: 4,           // SAFE: mana gems (the frame in the corner has 4 sockets)
+      throwCost: 1,     // SAFE: gems per throw
+      regenPerSec: 0.2, // SAFE: refill speed (0.2 = one gem every 5 s; 0 = only gems found in the stages)
+    regenDelay: 1.0,          // seconds after a throw before refilling starts
+      orbValue: 1       // gems from a mana gem found in a stage (sometimes inside Wondercasts)
+  },
+  wonder: {                   // Wondercasts and Wonder Fragments
+    gateCost: 150,            // SAFE: fragments needed to open the Vault Gate to Gorling (World 1 holds ~300)
+    castMin: 3, castMax: 5,   // SAFE: fragments that burst out of one Wondercast
+    castManaChance: 0.2,      // chance a Wondercast also drops a mana orb
+      castHeartChance: 0.35, // SAFE: chance it drops a heart instead (the main way to heal; 0 = never)
+    bigFragmentValue: 10,     // a big gold Wonder Fragment (f on the map) counts as this many
+    magnetRange: 64,          // SAFE: how close loose fragments fly to you
+    bossLootLife: 8,         // boss den: seconds a dropped shard or heart lasts before it fades (blinks the last 2.5 s)
+    shatterShards: 2,         // fragments from a falling Wondercast that shatters
+      dropHeartChance: 0.35, // SAFE: chance a falling Wondercast also drops a heart (0 = never, 1 = always)
+    heartHeal: 2              // half-hearts a heart pickup restores (2 = one full heart)
+  },
+  hazards: {
+    crumbleDelay: 0.45,       // SAFE: seconds a crumbling shell holds you
+    crumbleRespawn: 3.5,      // seconds before it comes back
+    dropperRange: 26,         // how close (px, sideways) you must pass under a hanging Wondercast
+    dropperShake: 0.45,       // SAFE: warning shake before it drops
+    dropperGravity: 700,
+    dropperRespawn: 4,
+    floatInTime: 3.2,         // SAFE: seconds a boss-den Wondercast takes to drift down from the light (lantern-slow)
+    floatFallGravity: 110,    // boss-den Wondercasts sink like lanterns once they let go…
+    floatFallMax: 80,         // …never faster than this (px/s)
+    moverRangeH: 96, moverRangeV: 128,   // how far moving slabs travel (px)
+    moverSpeed: 1.1           // SAFE: higher = faster slabs
+  },
+  flyers: {
+    shardwing: { trigger: 110, swoopTime: 1.2, swoopDist: 170, cooldown: 1.6 },
+    hoardwisp: { keepDist: 90, leash: 120, speed: 40, range: 230, fireEvery: 2.6, charge: 0.5, boltSpeed: 110 },
+    glimmermoth: { speed: 20, range: 80, amp: 5, freq: 0.8, fps: 6 }   // ghost-eel: top speed, swim distance each way, bob height, bob speed, tail frames/sec
+  },
+  gorling: {                  // boss: Gorling (Greed) — first boss, kept gentle
+    hp: 10,                   // SAFE: hits to make him yield (sword / throw = 1, slam = 2)
+    steal: 3,                 // SAFE: Wonder Fragments he steals each time he hurts you
+    idleTime: 1.3,            // pause between moves
+    attackCooldown: 2.4,
+    scratchRange: 100, screamRange: 160, fleeRange: 110,
+    scratchTell: 0.65,        // SAFE: warning crouch before the scratch lunge
+    screamTell: 0.9,          // SAFE: warning rear-up before the scream
+    lungeSpeed: 230, lungeTime: 0.3,
+    waveSpeed: 160, waveRange: 190,      // scream: one straight blast in front of him (jump over it)
+    drops: [1, 2],            // Wondercasts that fall per scream in phase 1 / phase 2
+    phase2Speed: 1.15         // phase 2 (below half health) is only a little faster
+  },
+
+  camera: { lerp: 0.12, deadzoneW: 60, deadzoneH: 50, lookAhead: 36 },
+
+  colors: {
+    bg: 0x0d1013, gold: 0xF0C24B, ember: 0xE8731F, silver: 0xC6D4DC, lantern: 0xFFE9A8,
+    stone: 0xF4F0E6, root: 0x9FA39B, moss: 0x3E5540, water: 0x0A0D10, fern: 0xC3CBB8, goldDull: 0xA8893F
+  }
+};
+</script>

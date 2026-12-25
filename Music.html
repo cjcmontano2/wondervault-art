@@ -1,0 +1,105 @@
+<script>
+/* Music.html
+   v0.9.6 Tutorial song about 45% softer (boost 1.25 to 0.7). The homepage song starts with the first tap.
+   v0.9.5 "Gold Under Marble" on the homepage: its first 72 seconds, circling back to second 8.4.
+   v0.9.3 Both songs repaired: the old, too small files had a tiny click after sharp notes. Stored at 50 kbps now (never go lower: that is where the clicks come from).
+   v0.9.2 The music has its own sound channel with a big buffer, so a busy picture (the tutorial) can no longer make it crackle.
+   v0.5.4 Background music for the prologue: "Paws in the Clover" in the tutorial, melting into "Fangs in the Briar" when the serpent comes,
+          which runs through the chase and the parachute fall and fades away before the ruins.
+   v0.10.0 The songs are files in the sounds folder (music_paws, music_fangs, music_home). They load quietly in the background, so the game itself starts just as fast. */
+(function () {
+  const G = window.GAME;
+  const M = G.CONFIG.music = {
+    volume: 0.15,       // SAFE: how loud the music is (0 = off, 0.1 = very soft, 0.3 = loud)
+    whenPaused: 0.35,   // SAFE: how much of that volume is left while the game is paused
+    fadeIn: 3.5, fadeOut: 3, // SAFE: seconds
+    buffer: 0.2, // seconds of sound kept ready (more = safer on slow phones)
+    songs: { // loopFrom = the second it circles back to (0 when left out); loopAt = the second where the song starts over; blend = how long the end melts into the beginning; boost = evens out the loudness
+      home: { file: 'sounds/music_home.aac', loopFrom: 8.4, loopAt: 72.11, blend: 2.5, boost: 1.1, fadeIn: 1 },
+      paws: { file: 'sounds/music_paws.aac', loopAt: 161.5, blend: 3, boost: 0.7 },
+      fangs: { file: 'sounds/music_fangs.aac', loopAt: 179.2, blend: 1.5, boost: 1.22 }
+    }
+  };
+  /* ---------- the music's own sound channel ---------- */
+  let mctx = null, lastLevel = -1;
+  const unlock0 = G.Audio.unlock;
+  G.Audio.unlock = function () { // sound may only start after a tap or a key, so it opens together with the effects
+    unlock0.apply(G.Audio, arguments);
+    try {
+      if (!mctx) { const AC = window.AudioContext || window.webkitAudioContext; try { mctx = new AC({ latencyHint: M.buffer }); } catch (e) { mctx = new AC(); } }
+      if (mctx.state !== 'running' && mctx.state !== 'closed') { const p = mctx.resume(); if (p && p.catch) p.catch(() => {}); }
+    } catch (e) { mctx = null; }
+  };
+  /* ---------- fetching and decoding ---------- */
+  const bytes = {}, buffers = {};
+  function fetchSong(name) { // the songs are files in the sounds folder
+    if (bytes[name]) return bytes[name];
+    return (bytes[name] = WV.bytes(M.songs[name].file).then((b) => new Uint8Array(b)).catch((e) => { console.warn('Music did not load:', name, e && e.message); setTimeout(() => { delete bytes[name]; }, 20000); return null; }));
+  }
+  async function song(name) {
+    if (buffers[name]) return buffers[name];
+    const u = await fetchSong(name); if (!u) return null;
+    const OC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    try { return (buffers[name] = await new Promise((ok, no) => { const p = new OC(1, 1024, mctx ? mctx.sampleRate : 44100).decodeAudioData(u.buffer.slice(0), ok, no); if (p && p.catch) p.catch(no); })); } // decoded at the speaker's own rate, so nothing has to be converted while it plays
+    catch (e) { console.warn('Music could not be decoded:', name, e && e.message); return null; }
+  }
+  /* ---------- playing ---------- */
+  let bus = null, now = null, cur = null, asked = null, quiet = 0;
+  class Track {
+    constructor(name, buf, fade) {
+      const c = mctx; this.name = name; this.buf = buf; this.o = M.songs[name]; this.live = [];
+      this.g = c.createGain(); this.g.gain.setValueAtTime(0, c.currentTime); this.g.gain.linearRampToValueAtTime(this.o.boost || 1, c.currentTime + fade); this.g.connect(bus);
+      this.next = c.currentTime + 0.05; this.first = true; this.feed();
+    }
+    feed() { // always has the next round of the song lined up
+      const c = mctx; if (this.next > c.currentTime + 6) return;
+      const s = c.createBufferSource(), g = c.createGain(), from = this.first ? 0 : this.o.loopFrom || 0, end = Math.min(this.o.loopAt, this.buf.duration) - from, b = this.o.blend, t = Math.max(this.next, c.currentTime);
+      s.buffer = this.buf; s.connect(g); g.connect(this.g);
+      if (!this.first) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(1, t + b); } else g.gain.setValueAtTime(1, t);
+      g.gain.setValueAtTime(1, t + end - b); g.gain.linearRampToValueAtTime(0, t + end); s.start(t, from); s.stop(t + end + 0.1);
+      this.live.push(s); s.onended = () => { this.live = this.live.filter((x) => x !== s); g.disconnect(); }; this.next = t + end - b; this.first = false;
+    }
+    stop(fade) {
+      const c = mctx, v = this.g.gain; v.cancelScheduledValues(c.currentTime); v.setValueAtTime(v.value, c.currentTime); v.linearRampToValueAtTime(0, c.currentTime + fade);
+      setTimeout(() => { this.live.forEach((s) => { try { s.stop(); } catch (e) { /* already over */ } }); this.g.disconnect(); if (!cur || cur.name !== this.name) delete buffers[this.name]; }, fade * 1000 + 300);
+    }
+  }
+  /** Which song belongs to this moment? null = silence, undefined = between two scenes, so keep going. */
+  function wanted() {
+    if (G.session && !G.session.playing && document.body.classList.contains('at-home')) return 'home';
+    if (!G.session || !G.session.playing || !G.game) return null;
+    const s = G.game.scene.getScene('Prologue'), play = G.game.scene.getScene('Play');
+    if (!s || !(s.sys.isActive() || s.sys.isPaused())) return play && play.sys.isActive() ? null : undefined;
+    if (s.step === 'waking') return s.phase === 'storm' && s.stormGoal > 0 ? 'fangs' : 'paws';
+    if (s.step === 'chase') return 'fangs';
+    return s.step === 'fall' && !s.end ? 'fangs' : null;
+  }
+  function tick() {
+    let w = wanted(); if (w === undefined) { quiet += 0.25; w = quiet > 4 ? null : now; } else quiet = 0;
+    if (w) { fetchSong(w); if (w === 'paws') fetchSong('fangs'); } // have the serpent's song ready before he comes
+    const c = mctx; if (!c) return;
+    if (!bus) { bus = c.createGain(); bus.gain.value = 0; bus.connect(c.destination); }
+    const level = G.Audio.muted || document.hidden ? 0 : M.volume * (G.session.paused ? M.whenPaused : 1);
+    if (level !== lastLevel) { lastLevel = level; bus.gain.cancelScheduledValues(c.currentTime); bus.gain.setTargetAtTime(level, c.currentTime, 0.25); } // only when it really changes
+    now = w;
+    if (cur && cur.name !== w) { if (w && !buffers[w]) { /* keep the old song until the new one is ready */ } else { cur.stop(M.fadeOut); cur = null; } }
+    if (cur) cur.feed();
+    if (w && (!cur || cur.name !== w) && asked !== w) {
+      asked = w; song(w).then((buf) => { asked = null; if (!buf || now !== w || (cur && cur.name === w)) return; if (cur) cur.stop(M.fadeOut); cur = new Track(w, buf, M.songs[w].fadeIn || M.fadeIn); });
+    }
+  }
+  G.Music = { tick, running: () => !!mctx && mctx.state === 'running', state: () => ({ want: now, playing: cur && cur.name }) };
+  /* admin panel: a volume slider to try values, and the song that is playing */
+  const admin0 = G.UI.buildAdminPanel;
+  G.UI.buildAdminPanel = function () {
+    admin0.apply(G.UI, arguments);
+    document.getElementById('adminPanel').insertAdjacentHTML('beforeend', '<h4>MUSIC</h4><div class="slider"><div><span id="admSong"></span><b id="admVol"></b></div><input id="admMusic" type="range" min="0" max="0.5" step="0.01"></div>');
+    const r = document.getElementById('admMusic'), b = document.getElementById('admVol'); r.value = M.volume; b.textContent = M.volume;
+    r.oninput = () => { M.volume = Number(r.value); b.textContent = r.value; };
+  };
+  const songLabel = () => { const e = document.getElementById('admSong'); if (e) e.textContent = (cur ? cur.name + ' playing' : 'silent') + (now && (!cur || cur.name !== now) ? ', loading ' + now : '') + (bus ? ' (' + bus.gain.value.toFixed(2) + ')' : ''); };
+  window.addEventListener('load', () => { setInterval(() => { tick(); songLabel(); }, 250); setTimeout(() => fetchSong('home'), 50); setTimeout(() => fetchSong('paws'), 6000); });
+  // browsers only allow sound after the first tap, click or key, so any of them starts the homepage music
+  ['pointerup', 'touchend', 'click', 'keydown'].forEach((n) => document.addEventListener(n, () => { if (!mctx || mctx.state !== 'running') G.Audio.unlock(); }, true));
+})();
+</script>

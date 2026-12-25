@@ -1,0 +1,892 @@
+<style>
+  /* Prologue.html: story chapters before the Wondervault, plus the Save button */
+  #saveBtn { position: absolute; z-index: 19; top: 10px; left: 50%; transform: translateX(-50%); padding: 4px 14px; font: 13px Georgia, serif;
+    color: var(--stone); background: rgba(10,13,16,.7); border: 1.5px solid var(--gold-dull); border-radius: 13px; cursor: pointer; }
+  #saveBtn:hover { color: var(--gold); border-color: var(--gold); }
+  body.ui-land #saveBtn { top: 8px; height: 27px; padding: 0 12px; transform: translateX(calc(-100% - 46px)); }
+  body.ui-portrait #saveBtn { top: calc(var(--y) + 1322 * var(--s)); left: calc(var(--x) + 60 * var(--s)); transform: none; }
+  body.pro:not(.pro-run) #hud, body.pro #touch .sk-attack, body.pro #touch .sk-throw, body.pro-run #touch .skill:not(.sk-jump) { display: none !important; }
+  body.pro-talk #touch { visibility: hidden; }
+  #talk { position: absolute; inset: 0; z-index: 18; cursor: pointer; touch-action: none; }
+  #talkBox { position: absolute; left: 50%; bottom: 4vh; transform: translateX(-50%); width: min(680px, 92vw); min-height: 104px; padding: 12px 18px 14px;
+    background: rgba(10,13,18,.9); border: 2px solid var(--gold-dull); border-radius: 6px; }
+  body.ui-portrait #talkBox { bottom: auto; top: calc(var(--y) + 1410 * var(--s)); }
+  #talkWho { color: var(--gold); letter-spacing: 3px; font-size: 13px; min-height: 18px; margin-bottom: 4px; }
+  #talkText { font-size: 18px; line-height: 1.4; min-height: 50px; }
+  #talkBtns { position: absolute; right: 8px; top: 6px; display: flex; gap: 6px; }
+  #talkBtns button { font: 12px Georgia, serif; padding: 5px 10px; color: var(--fern); background: #161c20; border: 1px solid #4a5a66; border-radius: 4px; cursor: pointer; }
+  #proHint, #proCap { position: absolute; z-index: 13; left: 50%; transform: translateX(-50%); text-align: center; pointer-events: none; opacity: 0; transition: opacity .25s; }
+  #proHint { top: 50px; padding: 6px 16px; font-size: 16px; color: var(--lantern); background: rgba(10,13,16,.72); border-radius: 16px; max-width: 88vw; }
+  #proCap { bottom: 12vh; font-size: 19px; color: #fff; text-shadow: 0 0 8px #000, 0 0 3px #000; width: 80vw; }
+  #proHint.on, #proCap.on { opacity: 1; }
+  body.ui-portrait #proHint { top: calc(var(--y) + 535 * var(--s)); font-size: 14px; }
+  body.ui-portrait #proCap { bottom: auto; top: calc(var(--y) + 1190 * var(--s)); font-size: 15px; }
+  body.pro-fall:not(.ui-portrait) #proHint { top: auto; bottom: 21vh; } body.pro-fall.ui-portrait #proHint { top: calc(var(--y) + 1110 * var(--s)); } /* low, so it never covers Dot */
+  body.pro-chase.ui-portrait #touch .sk-jump { display: block; --bx: 800; --by: 1530; --bw: 330; } /* upright: Dot's jump button joins the arrows during the chase */
+  /* only the buttons that do something: the chase has duck (where the left arrow was) and jump, the fall has left and right */
+  body.pro-chase #touch .pad-left [data-k="left"], body.pro-chase #touch .pad-left [data-k="right"], body.pro-chase #touch .up-btn,
+  body.pro-fall #touch .pad-left [data-k="down"], body.pro-fall #touch .up-btn, body.pro-fall #touch .sk-jump { display: none !important; }
+  body.pro-chase.ui-portrait #touch [data-k="down"] { --bx: 65; --by: 1576; }
+  /* the chase and the fall show his health frame, without mana gems and fragments (no Selvaris yet) */
+  body.pro-run #hud .st-orb, body.pro-run #hud .st-frag { display: none !important; }
+  body.pro-run #hud .st-frame { clip-path: polygon(0 0, 100% 0, 100% 56.5%, 34.5% 56.5%, 34.5% 100%, 0 100%); }
+  #touch button.teach { animation: teach .8s ease-in-out infinite; }
+  @keyframes teach { 50% { filter: brightness(1.6); box-shadow: 0 0 0 4px #ffe9a8, 0 0 22px 8px rgba(240,194,75,.9); } }
+</style>
+<script>
+/* Prologue.html: The Oddlands chapters that come before the Wondervault.
+   v0.9.12 Chase: slow forest again, bigger hazards, sometimes flipped. Fall: rocks turn slowly, a blinking red bar warns of falling rocks. Cymon's voice only when Cymon is hit (Dot's: add dotHurt in Sounds.html).
+   v0.9.11 Serpent chase: Cyrus's own ground, fog and warm light, and 11 painted hazards (ChaseArt.html).
+   v0.9.10 Serpent chase: the forest behind moves exactly as fast as the ground, so nobody gets dizzy.
+   v0.9.9  Phones: Cyrus's new move stick design; it glows only while in use (Stick.html).
+   v0.9.8  Homepage: Cymon floats lower, in the middle of the eclipse.
+   v0.9.7  Homepage: Cyrus's own floating Cymon picture, without the added light outline (Home.html).
+   v0.9.6  The homepage opens with "Tap to begin", so its music starts together with the menu (Home.html).
+   v0.9.5  Recorded sounds (Sounds.html): Dot turning into a parachute, Gorling's voice. Homepage music (MusicHome.html).
+   v0.9.4  Phones: a round move stick (Stick.html). After three knocks in the fall Cymon already hangs from the open parachute.
+   v0.9.3  Songs repaired, no more clicks (MusicPaws, MusicFangs).
+   v0.9.2  Only useful phone buttons: down and jump in the chase, left and right in the fall. Music fix (Music.html).
+   v0.9.1  Cymon sits on Dot with his own riding and lying pictures, always at his usual size; Dot's jump button in the chase.
+   v0.9.0  Real duck run for Dot; his parachute picture and proportions (small Cymon, big Dot); the health bar in the chase and the fall, no distance bar.
+   v0.8.1  Cymon hangs from Dot with his own parachute picture; Dot opens well above him, then the strings drop into his hands. HD idle. Dot's run is slower and calmer.
+   v0.8.0  Dot runs on his own sprite; he changes from pronghorn to parachute (long version after the leap, short one when the fall starts again); smaller broken ledges and floating rocks in the fall.
+   v0.7.0  HD serpent; Dot's own sprites: hop, talk, change shape, gallop and leap (sheets in PrologueArt.html).
+   v0.6.1  Cymon stands on the round top of the boulder instead of floating beside it.
+   v0.6.0  The tutorial uses his own stage design (needs WakingArt.html): log, thorn pit, carved boulder, vine curtain, pale ledge, tree island, fallen column.
+   v0.5.2  His leaves (fewer, smaller) and his tall painting behind the parachute fall.
+   v0.5.1  Bigger serpent that slides along the ground, tail always off screen; no more spiral sun and runes.
+   v0.5.0  His serpent sprite, his dust and his forest painting; golden sandstorm (needs PrologueArt.html).
+   v0.3.2  Storm scene: the serpent stays behind Cymon; he climbs on Dot and they gallop off before the chase.
+   v0.3.1  Tutorial and ruins use the same zoom as the Wondervault stages.
+   v0.3.0  Part 1: Dot's tutorial, serpent chase, cliff checkpoint, parachute fall. Save button for phone and PC.
+   Placeholder art is drawn in code (makeArt). Dialogue lives in STORY. */
+(function () {
+  const G = window.GAME, U = G.util, $ = (id) => document.getElementById(id), T = 16;
+  G.VERSION = '0.10.0';
+
+  /* ---------- numbers you can change ---------- */
+  const CFG = G.CONFIG.prologue = {
+    air: { dust: 1, wind: 1, leaves: 1 },   // SAFE: hazy dust over the whole picture, ribbons of wind, amount of leaves (1 = 8 leaves)
+    storm: { dust: 1, gold: 1 },  // SAFE: how thick the dust is, how many golden grains and sand streaks fly past (0 to 1.5)
+    dotSize: 16, deerSize: 54, // SAFE: height of Dot (half of Cymon), and of Dot as a pronghorn with his horns, in game pixels (Cymon is about 32)
+    serpentSize: 0.95,            // SAFE: serpent size (it grows by itself on very wide screens so the tail never shows)
+    dotRun: 175, dotSteps: 9, // SAFE: how fast Dot runs ahead in the tutorial (Cymon runs 150), and his leg poses per second (lower = calmer)
+    textSpeed: 48,               // SAFE: letters per second in dialogue
+    chase: {
+      length: 25000,             // SAFE: how far to the cliff (25000 is about 65 seconds)
+      speedStart: 270, speedEnd: 500,   // SAFE: running speed at the start and at the cliff
+      gapStart: 1.35, gapEnd: 0.95,     // SAFE: shortest time between obstacles, in seconds (lower = harder)
+      jump: 440, gravityHold: 1300, gravityFall: 2400,
+      backSpeed: 0.13,           // SAFE: how fast the forest behind moves: 0.13 = slow and far away, 1 = as fast as the ground
+      hazardSize: 1.45,          // SAFE: size of the hazards on the ground (1 = the size on his map)
+      hangSize: 1.15,            // SAFE: size of the hanging pillars and vine
+      hits: 3                    // the serpent catches them on this hit
+    },
+    fall: {
+      length: 5200,              // SAFE: how long the parachute fall is
+      speedStart: 105, speedEnd: 165,   // SAFE: falling speed
+      steer: 190, spaceStart: 212, spaceEnd: 172, // SAFE: steering speed; space between two obstacles at the start and at the end (smaller = harder)
+      dome: 77, apart: 14, // SAFE: width of the parachute (Cymon grows with it, as in Cyrus's picture; 77 keeps him at his usual size), and how far above him Dot opens
+      rockSpin: 38,  // SAFE: how fast the floating rocks turn, in degrees per second (0 = not at all)
+      ledge: 125, rock: 46, // SAFE: how far the broken ledges stick out, and the size of the floating rocks
+      hits: 3
+    }
+  };
+
+  /* ---------- Cyrus's screenplay lines: [who, words, what happens] ---------- */
+  const C = 'CYMON', D = 'DOT';
+  const STORY = {
+    intro: [
+      [C, 'Pfft.', (s) => s.lie(90)],
+      [C, 'Ooh. Clicky.', (s) => s.lie(0)],
+      [C, 'Fine. You win.', (s) => s.tumble()], [C, '...For now.'],
+      [C, "These aren't..."], [C, '...mine?'], [C, 'Hello?'], [C, 'HELLO!'],
+      [C, 'What are you humming about?'],
+      [C, "You're fine."], [C, "You're just... somewhere."], [C, "Somewhere's a place."],
+      ['A VOICE', 'You took long enough.', (s) => { s.lie(-90); s.dot.setVisible(true).setY(s.dotY + 9); G.Audio.play('jump'); }],
+      [C, 'Did you just laugh at me?', (s) => s.dot.setY(s.dotY + 4)],
+      [C, 'Fair. That was a pretty good fall.'], [C, 'Who are you? Where am I?'],
+      [D, 'Dot.', (s) => s.dot.setY(s.dotY)], [D, 'The Oddlands.'],
+      [C, 'The Oddlands.'], [C, 'Yeah. Sounds about right.', (s) => s.lie(0)]
+    ],
+    storm: [
+      [C, 'See? Friends.', (s) => { s.p.facing = 1; }],
+      [C, 'Is that... weather?', (s) => { s.p.facing = -1; s.stormTo(0.34); }],
+      [D, 'Run.'],
+      [C, 'How are you... so fast...', (s) => { s.auto = 1; s.dotLead = 95; }],
+      [C, "you don't even have... knees!"],
+      [C, 'You can DO that?', (s) => { s.auto = 0; s.dotLead = 0; s.toDeer(); G.Audio.play('mount'); }],
+      [D, 'Get on.', (s) => s.stormTo(0.42)],
+      [C, "What if I'm too\u2014", (s) => { s.stormTo(0.62); s.stormGap = 112; s.cameras.main.shake(400, 0.008); G.Audio.play('slam'); }]
+    ],
+    ruins: [
+      [C, 'That. Was. Amazing.'], [C, 'Can we never do it again?'], [C, 'Dot?'], [D, 'Tired.'], [C, 'Okay. My turn.']
+    ]
+  };
+
+  /* ---------- page pieces ---------- */
+  const el = (tag, id, html, parent) => { const e = document.createElement(tag); e.id = id; e.className = 'hidden'; e.innerHTML = html || ''; (parent || $('app')).appendChild(e); return e; };
+  const saveBtn = el('button', 'saveBtn', 'Save'), hint = el('div', 'proHint'), cap = el('div', 'proCap');
+  const talkEl = el('div', 'talk', '<div id="talkBox"><div id="talkWho"></div><div id="talkText"></div><div id="talkBtns"><button id="talkMenu">Menu</button><button id="talkSkip">Skip scene</button></div></div>');
+  hint.className = cap.className = '';
+  const show = (e, on) => e.classList.toggle('hidden', !on);
+  const setHint = (text) => { if (text) hint.innerHTML = text; hint.classList.toggle('on', !!text); };
+  let capT = 0;
+  const caption = (who, text, sec) => { cap.textContent = who + ': ' + text; cap.classList.add('on'); capT = sec || 2; };
+  const teach = (sel) => { if (G.Stick) G.Stick.teach(sel); document.querySelectorAll('#touch button').forEach((b) => b.classList.toggle('teach', !!sel && b.matches(sel))); };
+  const phone = () => !$('touch').classList.contains('hidden');
+  const scene = () => { const s = G.game && G.game.scene.getScene('Prologue'); return s && (s.sys.isActive() || s.sys.isPaused()) ? s : null; };
+
+  /* ---------- dialogue: tap = next, hold = fast, Skip ---------- */
+  const Talk = { on: false, hold: false, tap: false };
+  Talk.start = function (sc, lines, from, done) {
+    Object.assign(Talk, { on: true, sc, lines, i: -1, done, hold: false, tap: false });
+    show(talkEl, true); document.body.classList.add('pro-talk'); G.Input.clear();
+    for (let k = 0; k < (from || 0); k++) if (lines[k][2]) lines[k][2](sc);   // loading mid-scene: set the stage first
+    Talk.i = (from || 0) - 1; Talk.next();
+  };
+  Talk.next = function () {
+    Talk.i++;
+    if (Talk.i >= Talk.lines.length) { Talk.end(); return; }
+    const l = Talk.lines[Talk.i];
+    Talk.n = 0; Talk.wait = 0; $('talkWho').textContent = l[0]; $('talkText').textContent = '';
+    if (l[2]) l[2](Talk.sc);
+  };
+  Talk.end = function () { const d = Talk.done; Talk.close(); if (d) d(); };
+  Talk.close = function () { Talk.on = false; Talk.done = null; show(talkEl, false); document.body.classList.remove('pro-talk'); G.Input.clear(); };
+  Talk.tick = function (dt) {
+    const I = G.Input, text = Talk.lines[Talk.i][1], tap = Talk.tap || I.pressed.jump || I.pressed.attack;
+    Talk.held = Talk.hold || I.held.jump || I.held.attack ? (Talk.held || 0) + dt : 0; Talk.tap = false;
+    const fast = Talk.held > 0.35;
+    if (tap && Talk.n > 1) { if (Talk.n < text.length) Talk.n = text.length; else { G.Audio.play('menu'); Talk.next(); return; } }
+    Talk.n = Math.min(text.length, Talk.n + dt * CFG.textSpeed * (fast ? 5 : 1));
+    $('talkText').textContent = text.slice(0, Math.floor(Talk.n)) + (Talk.n >= text.length ? ' \u25BE' : '');
+    if (fast && Talk.n >= text.length && (Talk.wait += dt) > 0.12) Talk.next();
+  };
+  talkEl.addEventListener('pointerdown', (e) => { if (e.target.tagName === 'BUTTON') return; e.preventDefault(); G.Audio.unlock(); Talk.tap = Talk.hold = true; });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach((n) => talkEl.addEventListener(n, () => { Talk.hold = false; }));
+  window.addEventListener('keydown', (e) => { if (Talk.on && !G.session.paused && e.code === 'Enter' && !e.repeat) { e.preventDefault(); Talk.tap = true; } });
+  $('talkSkip').onclick = () => { $('talkSkip').blur(); if (Talk.on) { for (let k = Talk.i + 1; k < Talk.lines.length; k++) if (Talk.lines[k][2]) Talk.lines[k][2](Talk.sc); Talk.end(); } };
+  $('talkMenu').onclick = () => { $('talkMenu').blur(); G.UI.pause(); };
+
+  /* ---------- his pictures (PrologueArt.html): serpent = 16 frames, dust = 8 frames, field = the forest painting, leaves = 12 leaves, fall = the tall painting ---------- */
+  const pics = {}; let artOK = false; const FALL_ART = ['ob1', 'ob2', 'ob3', 'rock1', 'rock2', 'rock3'], WAKE_ART = ['wk0', 'wk1', 'wk2', 'wk3', 'wkslab', 'wkvine', 'wklight', 'wkfog']; // FallArt.html, WakingArt.html
+  const CHASE_ART = ['grass', 'soil', 'fog', 'stone1', 'stone2', 'boulder', 'mossy', 'log', 'stump', 'bramble', 'thorns', 'pillar1', 'pillar2', 'vine'].map((k) => 'ch_' + k); // ChaseArt.html
+  const artReady = Promise.all(['serpent', 'dust', 'field', 'leaves', 'fall'].concat(FALL_ART, WAKE_ART, CHASE_ART, ['dot', 'deer', 'dotrun', 'chute', 'hang', 'duck', 'glide', 'ride', 'lie']).map((k) => new Promise((ok) => { const i = WV.image(); i.onload = () => { pics[k] = i; ok(); }; i.onerror = ok; i.src = (G.PRO_ART || {})[k] || ''; }))).then(() => { artOK = true; });
+  const FK = 0.4, FW = 2352 * FK;   // the painting is shown at this size
+  /** The painting as an endless backdrop: copies side by side, every second one mirrored so the edges always meet. */
+  function makeField(sc, depth) {
+    const im = [0, 1, 2, 3].map(() => sc.add.image(0, 0, 'pro_field').setOrigin(0).setScale(FK).setDepth(depth));
+    return (left, y, scroll) => { const n0 = Math.floor(scroll / FW); im.forEach((m, i) => m.setPosition(left + (n0 + i) * FW - scroll, y).setFlipX((n0 + i) % 2 !== 0)); };
+  }
+
+  /* ---------- placeholder art (drawn 4x, shown at 0.25) ---------- */
+  function makeArt(sc) {
+    if (sc.textures.exists('pro_dot')) return;
+    const tex = (key, w, h, draw, k) => { const t = sc.textures.createCanvas(key, w * (k || 4), h * (k || 4)), c = t.getContext(); c.scale(k || 4, k || 4); draw(c); t.refresh(); };
+    const oval = (c, col, x, y, rx, ry, rot) => { c.fillStyle = col; c.beginPath(); c.ellipse(x, y, rx, ry, rot || 0, 0, 7); c.fill(); };
+    const poly = (c, col, pts) => { c.fillStyle = col; c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]))); c.fill(); };
+    const line = (c, col, w, pts) => { c.strokeStyle = col; c.lineWidth = w; c.lineCap = c.lineJoin = 'round'; c.beginPath(); pts.forEach((p, i) => (i ? c.lineTo(p[0], p[1]) : c.moveTo(p[0], p[1]))); c.stroke(); };
+    const eyes = (c, x, y, r, gap) => [x, x + gap].forEach((ex) => { oval(c, '#17101f', ex, y, r, r * 1.15); oval(c, '#fff', ex + r * 0.3, y - r * 0.4, r * 0.35, r * 0.35); });
+    const tm = sc.textures;
+    tm.addImage('pro_field', pics.field); tm.addSpriteSheet('pro_serpent', pics.serpent, { frameWidth: 960, frameHeight: 442, endFrame: 13 }); tm.addSpriteSheet('pro_dot', pics.dot, { frameWidth: 128, frameHeight: 136 }); tm.addSpriteSheet('pro_deer', pics.deer, { frameWidth: 224, frameHeight: 168 }); tm.addSpriteSheet('pro_dotrun', pics.dotrun, { frameWidth: 140, frameHeight: 136 }); tm.addSpriteSheet('pro_chute', pics.chute, { frameWidth: 336, frameHeight: 200, endFrame: 8 }); tm.addImage('pro_hang', pics.hang); tm.addImage('pro_glide', pics.glide); tm.addImage('pro_ride', pics.ride); tm.addImage('pro_lie', pics.lie); tm.addSpriteSheet('pro_duck', pics.duck, { frameWidth: 256, frameHeight: 168 }); if (!tm.exists('pro_dust')) tm.addSpriteSheet('pro_dust', pics.dust, { frameWidth: 322, frameHeight: 360 });
+    tm.addSpriteSheet('pro_leaves', pics.leaves, { frameWidth: 72, frameHeight: 72 }); tm.addImage('pro_fall', pics.fall); FALL_ART.forEach((k) => { if (pics[k]) tm.addImage('fall_' + k, pics[k]); }); WAKE_ART.concat(CHASE_ART).forEach((k) => { if (pics[k]) tm.addImage(k, pics[k]); });
+    /* running ground: his grass (7 times) over his soil (9 times), one picture that repeats without a seam */
+    tex('ch_land', 2048, 256, (c) => { if (!pics.ch_soil || !pics.ch_grass) return; for (let i = 0; i < 9; i++) c.drawImage(pics.ch_soil, i * 2048 / 9, 80); for (let i = 0; i < 7; i++) c.drawImage(pics.ch_grass, i * 2048 / 7, 0); }, 1);
+    tex('pro_wall', 128, 128, (c) => {   // rock of the canyon in the fall
+      c.fillStyle = '#4b3b2c'; c.fillRect(0, 0, 128, 128); const rnd = U.rng(5);
+      for (let i = 0; i < 46; i++) { const x = rnd() * 128, y = rnd() * 128, w = 10 + rnd() * 16, h = 6 + rnd() * 9, v = rnd(); for (const dx of [-128, 0, 128]) for (const dy of [-128, 0, 128]) { oval(c, '#38291d', x + dx + 1, y + dy + 2, w, h); oval(c, v < 0.3 ? '#665a4e' : v < 0.65 ? '#64503a' : '#594631', x + dx, y + dy, w, h); oval(c, 'rgba(255,232,190,.07)', x + dx - w * 0.2, y + dy - h * 0.35, w * 0.6, h * 0.4); } }
+      for (let i = 0; i < 16; i++) oval(c, i % 2 ? 'rgba(111,154,60,.55)' : 'rgba(79,127,46,.6)', 10 + rnd() * 108, 8 + rnd() * 112, 3 + rnd() * 6, 2 + rnd() * 2);
+    }, 2);
+    tex('pro_abyss', 4, 180, (c) => { const g = c.createLinearGradient(0, 0, 0, 180); g.addColorStop(0, 'rgba(196,222,232,0)'); g.addColorStop(0.42, 'rgba(196,222,232,.96)'); g.addColorStop(1, '#a9cbd8'); c.fillStyle = g; c.fillRect(0, 0, 4, 180); }, 1);
+    /* moving air: a dusty veil that is thick on the serpent's side */
+    tex('pro_veil', 250, 125, (c) => {
+      const g = c.createLinearGradient(0, 0, 250, 0); [[0, 0.95], [0.18, 0.72], [0.36, 0.42], [0.6, 0.2], [1, 0.1]].forEach(([p, a]) => g.addColorStop(p, 'rgba(222,178,116,' + a + ')')); c.fillStyle = g; c.fillRect(0, 0, 250, 125);
+      const b = c.createLinearGradient(0, 0, 0, 125); b.addColorStop(0, 'rgba(0,0,0,.45)'); b.addColorStop(0.55, 'rgba(0,0,0,.12)'); b.addColorStop(0.82, 'rgba(0,0,0,0)'); c.globalCompositeOperation = 'destination-out'; c.fillStyle = b; c.fillRect(0, 0, 250, 125);
+    }, 1);
+    /* sandstorm haze */
+    tex('pro_haze', 250, 5, (c) => { const g = c.createLinearGradient(0, 0, 250, 0); g.addColorStop(0, 'rgba(188,142,84,1)'); g.addColorStop(0.35, 'rgba(204,160,98,.93)'); g.addColorStop(0.7, 'rgba(226,184,118,.5)'); g.addColorStop(0.97, 'rgba(240,204,140,0)'); c.fillStyle = g; c.fillRect(0, 0, 250, 5); }, 1);
+    tex('pro_stone', 24, 24, (c) => { poly(c, '#6d6558', [[3, 8], [12, 1], [22, 7], [21, 19], [10, 23], [1, 17]]); poly(c, '#94897a', [[3, 8], [12, 1], [16, 8], [8, 12]]); });
+    tex('pro_tiles', 160, 16, (c) => {
+      for (let i = 0; i < 10; i++) { c.fillStyle = '#4b4438'; c.fillRect(i * 16, 0, 16, 16); c.fillStyle = '#5a5142'; c.fillRect(i * 16 + 3, 4, 4, 3); c.fillRect(i * 16 + 10, 10, 3, 2); }
+      c.fillStyle = '#75866c'; c.fillRect(32, 0, 16, 4); c.fillStyle = '#8f876f'; c.fillRect(112, 0, 16, 16); line(c, '#2a251d', 1.4, [[113, 3], [119, 8], [117, 15]]); line(c, '#2a251d', 1.4, [[119, 8], [126, 5]]); line(c, '#2a251d', 1.2, [[121, 7], [124, 15]]);
+    }, 1);
+    const sky = (key, a, b, m) => tex(key, 4, 180, (c) => { const g = c.createLinearGradient(0, 0, 0, 180); g.addColorStop(0, a); g.addColorStop(0.7, m); g.addColorStop(1, b); c.fillStyle = g; c.fillRect(0, 0, 4, 180); }, 1);
+    sky('pro_mist', '#c3cdd0', '#8d8f88', '#b3b9b5');
+    tex('pro_ruin', 256, 90, (c) => { [[6, 40, 30], [46, 70, 22], [80, 30, 40], [132, 84, 20], [165, 48, 34], [212, 66, 26]].forEach(([x, h, w]) => poly(c, '#767c7c', [[x, 90], [x, 90 - h], [x + w * 0.4, 96 - h], [x + w * 0.6, 84 - h], [x + w, 100 - h], [x + w, 90]])); }, 2);
+  }
+
+  /* ---------- Dot's animation ----------
+     pro_dot:  0 to 5 = mouth closed, opening, wide, closing; 6 to 11 = crouch, spring, peak, coming down, arms lowering, landing
+     pro_deer: 0 to 7 = gallop; 8 9 = gather, leap; 10 to 17 = Dot changing shape, 17 = standing pronghorn */
+  const DEER_X = 187 / 422, DEER_Y = 309 / 317, dotK = () => CFG.dotSize / 115, deerK = () => CFG.deerSize / 165, dotK3 = () => CFG.dotSize / 110; // dotK3 = small Dot inside the pronghorn sheet
+  const LIFT = [1, 1, 0, 1.4, 2.6, 2, 1, 0]; // how high the body floats in each gallop pose (0 = feet on the ground)
+  const gallop = (turns) => { const f = (turns % 1) * 8, i = Math.floor(f), w = f - i; return { frame: i, lift: LIFT[i] * (1 - w) + LIFT[(i + 1) % 8] * w }; };
+  /* Cymon on Dot's back. Sizes are chosen so his head is as big as when he stands. BACK = how high Dot's back is in every pose (picture row). */
+  const RIDE = { h: 31, ox: 0.264, oy: 0.651, x: 1, y: -2 }, LIE = { h: 20.5, ox: 0.259, oy: 0.548, x: 9, y: -8 };
+  const BACK = [75, 77, 75, 74, 78, 79, 71, 76, 71, 78, 59, 72, 68, 66, 67, 61, 59, 58], BACK_LOW = [35, 45, 34, 46, 50];
+  /** Puts Cymon's picture on the pronghorn's back; he leans and bobs with him. */
+  function seat(man, dot, low) {
+    const s = low ? LIE : RIDE, f = Number(dot.frame.name) || 0, back = (dot.texture.key === 'pro_duck' ? BACK_LOW : BACK)[f], r = dot.rotation;
+    const x = s.x, y = -((dot.originY * 168 - back) * dot.scaleY + s.y); man.setTexture(low ? 'pro_lie' : 'pro_ride').setOrigin(s.ox, s.oy).setScale(s.h / man.frame.height).setRotation(r);
+    man.setPosition(dot.x + x * Math.cos(r) - y * Math.sin(r), dot.y + x * Math.sin(r) + y * Math.cos(r)).setVisible(true);
+  }
+  if (G.PRO_ART && G.PRO_ART.jumpicon) document.head.insertAdjacentHTML('beforeend', '<style>body.pro-chase #touch .sk-jump { background-image: url(' + G.PRO_ART.jumpicon + '); }</style>');
+  /** What Dot lands on at x: the log, the boulder, or the ground. */
+  const dotFloor = (x) => { const g = WAKE.solids[0], r = WAKE.rock; if (x > g[0] && x < g[2]) return g[1]; for (let i = 1; i < r.length; i++) if (x >= r[i - 1][0] && x <= r[i][0]) return r[i - 1][1] + (r[i][1] - r[i - 1][1]) * (x - r[i - 1][0]) / (r[i][0] - r[i - 1][0]); return FLOOR; };
+  /** Dot's way across the tutorial, left to right: [x, 1 = he jumps there, 0 = he runs there]. Over the log, the thorn pit and the boulder. */
+  const DOT_WAY = [[444, 0], [490, 1], [564, 0], [606, 1], [662, 0], [774, 1], [894, 0], [955, 1], [1026, 1]];
+  const RUN_STEPS = [0, 1, 2, 3, 2, 1]; // pro_dotrun: 0 = legs together ... 3 = longest step
+  /** Picks Dot's pose from what he is doing right now. Call it after his position is set. */
+  function animDot(sc, dt) {
+    const d = sc.dot;
+    if (sc.morph) { // changing shape, then a pronghorn
+      sc.morph += dt * (sc.ride >= 0 ? 3 : 1); const p = Math.min(1, sc.morph / 1), e = p * p * (3 - 2 * p);
+      if (sc.ride > 0.45) { const g = gallop(sc.t * 2.5); d.setFrame(g.frame).setScale(deerK()); d.y = FLOOR - g.lift; }
+      else d.setFrame(10 + Math.min(7, Math.floor(p * 8))).setScale(dotK3() + (deerK() - dotK3()) * e); // he grows as he changes
+      return;
+    }
+    const h = FLOOR - d.y, was = sc.dotWas || { x: d.x, y: d.y }, vx = (d.x - was.x) / dt, vy = (d.y - was.y) / dt, l = Talk.on && Talk.lines[Talk.i]; sc.dotWas = { x: d.x, y: d.y };
+    sc.landT = Math.max(0, (sc.landT || 0) - dt);
+    const says = (sc.bubble.visible && !Talk.on) /* he talks for as long as his bubble is up */ || (l && (l[0] === D || l[0] === 'A VOICE') && Talk.n < l[1].length); let f = 0;
+    const run = !sc.hop && (sc.run || (h <= 2 && Math.abs(vx) > 20 && d.alpha === 1));
+    if (run) { sc.runD = (sc.runD || 0) + dt; f = RUN_STEPS[Math.floor(sc.runD * CFG.dotSteps) % 6]; } // a steady, readable step, whatever his speed
+    else if (sc.hop) { const q = sc.hop; f = q < 0.16 ? 6 : q < 0.38 ? 7 : q < 0.66 ? 8 : q < 0.82 ? 9 : q < 0.94 ? 10 : 11; }
+    else if (h > 2) { f = vy < -30 ? 7 : vy < 35 ? 8 : h > 12 ? 9 : h > 6 ? 10 : 11; sc.landT = 0.08; } else if (sc.landT > 0) f = 11; else if (says) f = Math.floor(sc.t * 10) % 6;
+    const k = dotK(), b = f || run ? 0 : Math.sin(sc.t * 2.6) * 0.014; // breathing while he waits
+    d.setTexture(run ? 'pro_dotrun' : 'pro_dot', f).setScale(k * (1 - b), k * (1 + b)).setFlipX(run || sc.hop ? vx < -20 : Math.abs(vx) > 20 ? vx < 0 : sc.p.body.center.x < d.x); // looks where he goes, or at Cymon
+  }
+  /* ---------- the scene: one step at a time (waking, chase, fall, ruins) ---------- */
+  class Prologue extends Phaser.Scene {
+    constructor() { super('Prologue'); }
+    init(d) { this.data0 = d || {}; }
+    create() {
+      makeArt(this);
+      const d = this.data0;
+      this.step = MODES[d.step] ? d.step : 'waking'; this.mode = MODES[this.step];
+      this.busy = false; this.p = null; this.fx = {}; this.t = 0;
+      const mk = (n, tint, o) => { this.fx[n] = this.add.particles(0, 0, 'px', Object.assign({ lifespan: { min: 250, max: 600 }, speed: { min: 30, max: 130 }, angle: { min: 190, max: 350 }, scale: { start: 1.5, end: 0 }, gravityY: 350, tint, emitting: false }, o || {})).setDepth(30); };
+      mk('dust', 0xb29268); mk('stone', 0x8f876f, { gravityY: 600 }); mk('silver', 0xc6d4dc, { gravityY: -30 }); mk('leaf', 0x6f8068);
+      const st = G.state.pro;
+      if (!d.resume) G.state.pro = { step: this.step, done: false };                     // a fresh step: forget old positions
+      document.body.classList.toggle('pro-run', this.step === 'chase' || this.step === 'fall'); document.body.classList.toggle('pro-fall', this.step === 'fall'); document.body.classList.toggle('pro-chase', this.step === 'chase');
+      G.hudHealth = null; setHint(''); teach(''); cap.classList.remove('on');
+      Talk.close();
+      this.cameras.main.setBackgroundColor('#b9c0b8'); this.cameras.main.fadeIn(350, 0, 0, 0);
+      this.mode.create(this, d.resume && st ? st : {});
+      if (!d.resume) G.Pro.write();                                                       // every new step is a checkpoint
+    }
+    update(time, ms) {
+      const dt = Math.min(ms / 1000, 1 / 30); this.t += dt;
+      this.slowT = this.game.loop.actualFps < 42 ? (this.slowT || 0) + dt : 0; if (this.slowT > 2.5) this.lite = true;   /* slower phones: half the dust clouds */ G.state.playTime += dt;
+      G.Input.update();
+      if (capT > 0 && (capT -= dt) <= 0) cap.classList.remove('on');
+      if (Talk.on) { Talk.tick(dt); for (const a in G.Input.held) G.Input.held[a] = G.Input.pressed[a] = false; G.Input.slam = false; }
+      this.mode.update(this, dt);
+    }
+    /** Fade out, then go to another step. */
+    go(step, white) {
+      if (this.busy) return; this.busy = true; const c = this.cameras.main, w = white ? 178 : 0;
+      c.fadeOut(350, w, white ? 146 : 0, white ? 104 : 0);
+      c.once('camerafadeoutcomplete', () => this.scene.restart({ step }));
+    }
+    /** Screen-space camera for the chase and the fall: 0,0 is the top left, 360 tall. */
+    flat() { const v = G.CONFIG.view, c = this.cameras.main; c.setZoom(v.zoom); c.centerOn(v.width / 2, v.height / 2); return v.width; }
+    img(key, x, y, depth, k) { return this.add.image(x, y, key).setScale(k || 0.25).setDepth(depth); }
+    burst(n, x, y, c) { if (this.fx[n]) this.fx[n].explode(c, x, y); }
+
+    /* what Cymon's own code (Entities.html) expects from a stage */
+    tileAtPx(x, y) { const t = this.layer.getTileAt(Math.floor(x / T), Math.floor(y / T)); return t && t.index >= 0 ? t : null; }
+    solidPx(x, y) { return !!this.tileAtPx(x, y) || (this.solids || []).some((r) => x >= r[0] && x < r[2] && y >= r[1] && y < r[3]); }
+    inWater() { return false; } hitEnemies() { return 0; } doHitStop() {} tryMount() {} throwSelvaris() {} onHpChanged() {} onPlayerDied() {} placeCourser() {}
+    slamImpact(p) {
+      const b = p.body, stack = []; let broke = false;
+      this.cameras.main.shake(160, 0.008); G.Audio.play('slam'); this.burst('dust', b.center.x, b.bottom, 14);
+      for (let x = b.left - 4; x <= b.right + 4; x += 4) { const t = this.tileAtPx(x, b.bottom + 2); if (t && t.index === G.TILE.CRACKED) stack.push([t.x, t.y]); }
+      while (stack.length) {
+        const [x, y] = stack.pop(), t = this.layer.getTileAt(x, y); if (!t || t.index !== G.TILE.CRACKED) continue;
+        this.layer.removeTileAt(x, y, true, true); this.burst('stone', x * T + 8, y * T + 8, 9); broke = true; stack.push([x + 1, y], [x - 1, y]);
+      }
+      if (broke) { G.Audio.play('crack'); if (this.onBreak) this.onBreak(); }
+      return broke;
+    }
+    /* small poses used by the dialogue */
+    lie(a) { this.lying = a; }
+    tumble() { this.lying = 0; this.tweens.add({ targets: this.p.spr, angle: { from: 0, to: -360 }, duration: 520 }); G.Audio.play('land'); }
+    stormTo(f) { this.stormGoal = f; }
+    toDeer() { this.morph = 0.001; this.dot.setTexture('pro_deer', 10).setOrigin(DEER_X, DEER_Y - 4 / deerK() / 168).setScale(dotK3()).setFlipX(false).setAngle(0); }
+  }
+
+  /* ---------- moving air over a whole scene: dusty veil, rolling dust, ribbons of wind, leaves, floating grains ----------
+     back / front = depths behind and before the action. Everything thickens towards the left, where the serpent is. */
+  function makeAir(sc, back, front) {
+    const K = CFG.air, R = Math.random, veil = sc.add.image(0, 0, 'pro_veil').setOrigin(0).setDepth(back), veil2 = sc.add.image(0, 0, 'pro_veil').setOrigin(0).setDepth(front);
+    const gB = sc.add.graphics().setDepth(back + 0.2), gF = sc.add.graphics().setDepth(front + 0.2), W0 = 640, H0 = 360;
+    const dust = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ im: sc.add.image(0, 0, 'pro_dust', (i * 3) % 8).setDepth(i % 5 < 3 ? back + 0.1 : front + 0.1), f: i % 5 >= 3, x: R() * W0, y: R() * H0, s: 0.55 + R() * 0.7, r: R() * 6, k: 0.5 + R() * 0.5 }));
+    const nL = Math.round(8 * K.leaves), leaves = []; for (let i = 0; i < nL; i++) leaves.push({ im: sc.add.image(0, 0, 'pro_leaves', (i * 5 + Math.floor(R() * 12)) % 12).setDepth(i % 3 ? back + 0.3 : front + 0.3), x: R() * W0, y: R() * H0, z: 0.6 + R() * 0.5, a: R() * 6, w: 1.6 + R() * 2.6, p: R() * 6 });
+    const motes = []; for (let i = 0; i < 46; i++) motes.push({ x: Math.pow(R(), 1.7) * W0, y: R() * H0, z: 0.4 + R() * 0.9, p: R() * 6 });
+    const winds = [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => ({ front: i % 3 === 0, wait: i * 0.28, pts: null, h: 0 }));
+    /** One ribbon of air: a path that wanders, and sometimes curls right round in a loop. */
+    const blow = (w, W, H, ang) => {
+      const c = Math.cos(ang), s = Math.sin(ang), side = R(), L = 1.15 * (Math.abs(c) * W + Math.abs(s) * H), n = 74, step = L / n * 1.25, ph = R() * 6, amp = 0.16 + R() * 0.2, loop = R() < 0.55 ? 16 + Math.floor(R() * 34) : -99, dir = R() < 0.5 ? 1 : -1;
+      let x = W / 2 - c * L / 2 + s * (side - 0.5) * H * 0.9 * Math.abs(c), y = H / 2 - s * L / 2 + c * (side - 0.5) * H * 0.9; if (Math.abs(s) > 0.5) x += (side - 0.5) * W * 0.95;
+      w.pts = []; w.h = 0; w.len = 20 + Math.floor(R() * 16); w.wd = w.front ? 1.5 + R() * 1.2 : 0.8 + R() * 0.7; w.al = w.front ? 0.5 : 0.38;
+      for (let i = 0; i < n; i++) { const q = U.clamp((i - loop) / 15, 0, 1), turn = loop > 0 ? dir * 6.283 * q * q * (3 - 2 * q) : 0, a = ang + amp * Math.sin(i * 0.17 + ph) + turn, st = step * (q > 0 && q < 1 ? 0.62 : 1); x += Math.cos(a) * st; y += Math.sin(a) * st; w.pts.push([x, y, a]); }
+    };
+    const ribbon = (g, w, l, t) => {   // tapered: thin tail, full middle, thin tip; a soft wide glow under a bright core
+      const e = Math.floor(w.h), fr = w.h - e;
+      for (let j = 0; j < w.len; j++) {
+        const i = e - j; if (i < 1 || i >= w.pts.length) continue; const A = w.pts[i - 1], B = w.pts[i], u0 = (j + 1 + fr) / (w.len + 1), u1 = (j + fr) / (w.len + 1), f = (u) => Math.pow(Math.sin(Math.PI * Math.min(1, u)), 0.8);
+        [[3.4, 0.16], [1, 1]].forEach(([m, al]) => { const a = w.wd * m * f(u0), b = w.wd * m * f(u1), ax = -Math.sin(A[2]) * a, ay = Math.cos(A[2]) * a, bx = -Math.sin(B[2]) * b, by = Math.cos(B[2]) * b;
+          g.fillStyle(m > 1 ? 0xffe9bd : 0xfffdf2, w.al * al * f((u0 + u1) / 2) * K.wind); g.fillTriangle(l + A[0] - ax, t + A[1] - ay, l + A[0] + ax, t + A[1] + ay, l + B[0] + bx, t + B[1] + by); g.fillTriangle(l + A[0] - ax, t + A[1] - ay, l + B[0] + bx, t + B[1] + by, l + B[0] - bx, t + B[1] - by); });
+      }
+    };
+    /** l, t, W, H = the visible picture; ang = where the air goes; v = its speed in px a second; on = strength 0 to 1. */
+    return (l, t, W, H, ang, v, on, dt, time) => {
+      const c = Math.cos(ang), s = Math.sin(ang), vis = on > 0.01, breathe = 1 + 0.08 * Math.sin(time * 0.9), kd = Math.min(1.4, K.dust) * on;
+      [veil, veil2].concat(dust.map((d) => d.im), leaves.map((f) => f.im)).forEach((o) => o.setVisible(vis)); gB.clear(); gF.clear(); if (!vis) return;
+      veil.setPosition(l - 2, t - 2).setDisplaySize(W + 4, H + 4).setAlpha(Math.min(1, 0.82 * kd * breathe)); veil2.setPosition(l - 2, t - 2).setDisplaySize(W * 0.62, H + 4).setAlpha(Math.min(1, 0.2 * kd * breathe));
+      const wrap = (o, m, jump) => { if (o.x < -m) { o.x = W + m * 0.9; if (jump) o.y = R() * H; } else if (o.x > W + m) { o.x = -m * 0.9; if (jump) o.y = R() * H; } if (o.y < -m) { o.y = H + m * 0.9; if (jump) o.x = R() * W; } else if (o.y > H + m) { o.y = -m * 0.9; if (jump) o.x = R() * W; } };
+      dust.forEach((d, i) => { const q = d.f ? 0.62 : 0.3; d.x += c * v * q * d.k * dt; d.y += (s * v * q * d.k - 4) * dt; d.r += dt * 0.1; wrap(d, 210, true); const left = Math.pow(1 - U.clamp(d.x / W, 0, 1), 1.4);
+        d.im.setFrame((i * 3 + Math.floor(time * 1.1 + i)) % 8).setPosition(l + d.x, t + d.y).setScale(d.s * (d.f ? 1.25 : 1)).setRotation(Math.sin(d.r) * 0.5).setFlipX(c < -0.3).setAlpha(((d.f ? 0.04 : 0.08) + (d.f ? 0.13 : 0.55) * left) * kd); if (sc.lite && i % 2) d.im.setVisible(false); });
+      leaves.forEach((f) => { const g = f.z * 0.85, wob = Math.sin(time * f.w * 0.7 + f.p); f.x += (c * v * g + -s * wob * 46 - 8 * c) * dt; f.y += (s * v * g + c * wob * 46 + 14) * dt; f.a += (f.w * 0.9 + v * 0.004) * dt; wrap(f, 40, true);
+        const q = 0.22 * f.z; f.im.setPosition(l + f.x, t + f.y).setRotation(f.a).setScale(q, q * (0.3 + 0.7 * Math.abs(Math.cos(time * f.w + f.p)))).setAlpha(0.9 * on); });
+      motes.forEach((m) => { m.x += (c * v * 0.5 * m.z + Math.sin(time * 1.3 + m.p) * 14) * dt; m.y += (s * v * 0.5 * m.z + Math.cos(time * 1.1 + m.p) * 12) * dt; if (m.x < -5 || m.x > W + 5 || m.y < -5 || m.y > H + 5) { m.x = Math.pow(R(), 1.5) * W; m.y = Math.abs(s) > 0.5 ? (s < 0 ? H + 4 : -4) : R() * H; if (Math.abs(c) > 0.5 && R() < 0.5) m.x = c < 0 ? W + 4 : -4; }
+        gF.fillStyle(0xffe2a0, (0.35 + 0.35 * Math.sin(time * 3 + m.p)) * (0.35 + 0.65 * (1 - U.clamp(m.x / W, 0, 1))) * kd); gF.fillCircle(l + m.x, t + m.y, m.z); });
+      winds.forEach((w) => { if (!w.pts) { if ((w.wait -= dt) <= 0) blow(w, W, H, ang + (R() - 0.5) * 0.16); return; } w.h += dt * (24 + v * 0.085) * (w.front ? 1.15 : 0.9); if (w.h > w.pts.length + w.len) { w.pts = null; w.wait = 0.1 + R() * 0.7 / Math.max(0.3, on); return; } ribbon(w.front ? gF : gB, w, l, t); });
+    };
+  }
+
+  /* ---------- the sandstorm with the serpent inside (field and chase) ----------
+     Back to front: haze, dust, serpent, dust again over its body, streaks of sand.
+     x = 66 px behind the serpent's nose; ground = the height its belly slides on. */
+  function makeStorm(sc, depth) {
+    const K = CFG.storm, SQ = 1 / 1.92 /* the HD sheet is 1.92 times bigger */, LOW = [231, 231, 226, 213, 225, 233, 224, 231, 230, 224, 221, 223, 227, 230].map((v) => (v - 10) / 230), all = [], add = (o) => { all.push(o); return o; };
+    const wall = add(sc.add.rectangle(0, 0, 10, 10, 0xbc8e54).setOrigin(1, 0).setDepth(depth)), haze = add(sc.add.image(0, 0, 'pro_haze').setOrigin(1, 0).setDepth(depth));
+    const serp = add(sc.add.sprite(0, 0, 'pro_serpent', 0).setOrigin(0.942, 1).setScale(CFG.serpentSize * SQ).setDepth(depth + 1));
+    /* one cloud = two dust frames melting into each other, so the 8 drawings move like real smoke */
+    const cloud = (kind, i, n) => ({ kind, i, n, a: add(sc.add.image(0, 0, 'pro_dust', 0)), b: add(sc.add.image(0, 0, 'pro_dust', 1)) }), clouds = [];
+    for (let i = 0; i < 9; i++) clouds.push(cloud('back', i, 9)); for (let i = 0; i < 6; i++) clouds.push(cloud('body', i, 6)); for (let i = 0; i < 6; i++) clouds.push(cloud('floor', i, 6));
+    clouds.forEach((q) => { const d = depth + (q.kind === 'back' ? 0.5 : q.kind === 'body' ? 1.5 : 2); q.a.setDepth(d); q.b.setDepth(d); });
+    const area = { x: 0, y: 0, h: 360 }, spot = { getRandomPoint: (p) => { p.x = area.x - 30 - Math.random() * 240; p.y = area.y + Math.random() * area.h; return p; } };
+    const streak = sc.add.particles(0, 0, 'px', { emitZone: { type: 'random', source: spot }, lifespan: { min: 260, max: 620 }, speedX: { min: 420, max: 900 }, speedY: { min: -40, max: 30 }, scaleX: { start: 6, end: 26 }, scaleY: 0.3, alpha: { start: 0.55, end: 0 }, tint: [0xf6d28a, 0xe2ad5c, 0xc98a3c], frequency: 20 / Math.max(0.2, K.gold), emitting: false }).setDepth(depth + 2.3);
+    const grain = sc.add.particles(0, 0, 'px', { emitZone: { type: 'random', source: spot }, lifespan: { min: 700, max: 1500 }, speedX: { min: 90, max: 260 }, speedY: { min: -90, max: 30 }, gravityY: 60, scale: { start: 0.9, end: 0.2 }, alpha: { start: 0.95, end: 0 }, tint: [0xffd27a, 0xffe6a8, 0xd9983f], frequency: 24 / Math.max(0.2, K.gold), emitting: false }).setDepth(depth + 2.3);
+    let lx = null, lt = 0, flare = 0, on = null, low = 1, size = CFG.serpentSize;
+    return (x, top, h, t, left, ground) => {
+      const vis = x + 110 > (left || 0), dt = Math.min(0.05, Math.max(0.001, t - lt)); lt = t;
+      if (vis !== on) { on = vis; all.forEach((o) => o.setVisible(vis)); if (vis) { streak.start(); grain.start(); } else { streak.stop(); grain.stop(); } }
+      if (lx !== null) flare += (U.clamp((x - (left || 0) - lx) / dt / 90, 0, 1) - flare) * Math.min(1, dt * 3); lx = x - (left || 0);   // it blazes up whenever it gains on them
+      if (!vis) return;
+      const nose = x + 66, hy = ground - 105 * size, fr = Math.floor(t * 12) % 14;
+      area.x = nose + 40; area.y = top; area.h = h;
+      haze.setPosition(nose + 26, top - 10).setDisplaySize(330, h + 90); wall.setPosition(nose - 302, top - 10).setSize(1400, h + 90).setDisplayOrigin(1400, 0);
+      size = Math.max(size, (nose - (left || 0) + 30) / 441); low += (LOW[fr] - low) * Math.min(1, dt * 16);   // 441 = body length in the picture
+      serp.setFrame(fr).setScale(size * SQ).setPosition(nose, ground + 2 + (1 - low) * 230 * size);
+      clouds.forEach((q) => {
+        if (sc.lite && q.i % 2) { q.a.setVisible(false); q.b.setVisible(false); return; }
+        const back = q.kind === 'back', floor = q.kind === 'floor', life = back ? 2.4 : floor ? 1.5 : 1.9, u = t / life + q.i / q.n, c = Math.floor(u), p = u - c, r = (m) => { const v = Math.sin((q.i * 12.9 + c * 78.2 + m * 37.7)) * 43758.5; return v - Math.floor(v); };
+        /* born near the head, swells, and is left behind as the serpent rushes on */
+        const px = nose + (back ? 34 - r(1) * 230 - p * 70 : floor ? 26 - r(1) * 190 - p * 120 : -120 - r(1) * 300 - p * 60), py = back ? top + h * (0.02 + 0.86 * r(2)) - p * 22 : floor ? ground - 2 - 8 * r(2) - p * 14 : hy + 60 - r(2) * 40 - p * 26;
+        const sc0 = (back ? 0.46 + 0.3 * r(3) : floor ? 0.24 + 0.16 * r(3) : 0.3 + 0.2 * r(3)) * (0.6 + 0.65 * p), al = Math.pow(Math.sin(Math.PI * p), 0.8) * (back ? 0.95 : floor ? 0.9 : 0.72) * Math.min(1, K.dust), f = p * 7.99, i0 = Math.floor(f), w = f - i0;
+        [[q.a, i0, 1 - w], [q.b, (i0 + 1) % 8, w]].forEach(([m, fr, v]) => m.setFrame(fr).setPosition(px, py).setScale(sc0, sc0 * (floor ? 0.8 : 1)).setAngle((r(4) - 0.5) * 34 + p * 16).setAlpha(al * Math.sqrt(v)));
+      });
+    };
+  }
+
+  /* ========== STEP 1: The Waking (Dot teaches the controls) ==========
+     v0.6.0 His stage from the stage designer. The pictures are in WakingArt.html; the invisible shapes below are what Cymon stands on. */
+  const GROUND = 18, FLOOR = GROUND * T;
+  function wakingMap() {
+    const w = 190, h = 26, g = []; for (let y = 0; y < h; y++) g.push(new Array(w).fill(y >= GROUND ? 1 : -1));
+    const box = (x0, x1, y0, y1, v) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) g[y][x] = v; };
+    box(43, 46, 18, 25, -1); // thorn pit
+    box(87, 101, 18, 22, -1); box(87, 91, 18, 18, G.TILE.CRACKED); // hollow under the pale ledge
+    box(92, 97, 18, 18, 1); box(93, 96, 19, 19, 1); // grassy island
+    box(94, 95, 0, 17, 1); // the spiral tree on it blocks the way
+    for (let y = 1; y < h; y++) for (let x = 0; x < w; x++) if (g[y][x] === 1 && g[y - 1][x] === -1) g[y][x] = G.TILE.STONE_TOP;
+    return g;
+  }
+  const WAKE = { // game px: [left, top, right, bottom]
+    solids: [[466, 249, 586, FLOOR], [910, 209, 994, FLOOR]], // splintered log; carved boulder (too tall for one jump)
+    vine: { x: 1208, w: 26, reach: 32 }, // the curtain: only a sprint breaks it
+    thorns: { x0: 43 * T, x1: 47 * T, y: 386 }, // SAFE: below this height the red thorns prick (bigger = deeper)
+    cloud: { speed: 41, alpha: 1 }, // SAFE: how fast the cloud drifts along the top, how visible it is (0 = none)
+    light: 0.75, // SAFE: strength of the sunbeams and fog patches (0 to 1)
+    rock: [[904, 246], [908, 239], [912, 232], [916, 228], [924, 223], [932, 219], [940, 214.5], [952, 212], [964, 210], [972, 213], [980, 218], [988, 225], [992, 229], [996, 236], [1000, 246]], // the boulder's painted top edge, so his feet follow it
+    ramp: [[1540, 368], [1568, 352], [1592, 339], [1628, FLOOR - 1.5]] // rubble and fallen column: the way out of the hollow
+  };
+  /** Height of the ramp at x, or null beside it. */
+  function rampY(x) { const r = WAKE.ramp; if (x < r[0][0] || x > r[r.length - 1][0] + 14) return null; for (let i = 1; i < r.length; i++) if (x <= r[i][0]) return r[i - 1][1] + (r[i][1] - r[i - 1][1]) * (x - r[i - 1][0]) / (r[i][0] - r[i - 1][0]); return r[r.length - 1][1]; }
+  /** Puts his feet on height y when he is at it, just above it (walking down) or under it. */
+  function footOn(p, y) {
+    const b = p.body, vy = b.velocity.y, gap = y - b.bottom; if (gap > (p.wasGrounded && vy >= 0 ? 9 : 0)) return;
+    b.y += gap; if (vy >= 0) { b.velocity.y = 0; b.blocked.down = true; }
+  }
+  /** Curved ground: the ramp and the round top of the boulder (tiles only know square steps). */
+  function walkCurves(sc, p) {
+    const y = rampY(p.body.right); if (y !== null) footOn(p, y);
+    const r = WAKE.rock, x = p.body.center.x; let i = 1;
+    if (x < r[0][0] || x > r[r.length - 1][0]) { sc.onRock = false; return; }
+    if (p.body.bottom <= WAKE.solids[1][1] + 0.5) sc.onRock = true; // only from above: its side is still a wall, too tall for one jump
+    if (!sc.onRock) return; while (x > r[i][0]) i++;
+    footOn(p, r[i - 1][1] + (r[i][1] - r[i - 1][1]) * (x - r[i - 1][0]) / (r[i][0] - r[i - 1][0]));
+    const h = G.Input.held; if (p.body.blocked.down && !h.left && !h.right) p.body.x += U.clamp(U.clamp(x, 921, 985) - x, -1, 1); // resting on the steep lip: shuffle in until both feet have rock
+  }
+  /** His painted stage: ground, the ledge and the curtain as separate pieces, light on top, cloud along the top of the screen. */
+  function dressWaking(sc) {
+    const has = (k) => sc.textures.exists(k), put = (k, x, y, d, s) => (has(k) ? sc.add.image(x, y, k).setOrigin(0).setScale(s).setDepth(d) : null);
+    ['wklight', 'wkfog'].forEach((k) => { if (has(k)) sc.textures.get(k).setFilter(Phaser.Textures.FilterMode.LINEAR); });
+    for (let i = 0; i < 4; i++) put('wk' + i, i * 760, 0, 5, 0.5);
+    const S = 3040 / 7542, Y0 = 1275 - 288 / S; // his picture's pixels to game pixels
+    sc.slabPic = put('wkslab', 3453 * S, (1240 - Y0) * S, 4.9, 0.5);
+    sc.vinePic = sc.vine ? put('wkvine', 2895 * S, (1050 - Y0) * S, 5.1, 0.5) : null;
+    const l = put('wklight', 0, 0, 22, 2); if (l) l.setBlendMode(Phaser.BlendModes.SCREEN).setAlpha(WAKE.light);
+    sc.cloud = has('wkfog') ? sc.add.tileSprite(0, 0, 900, 124, 'wkfog').setOrigin(0).setDepth(22.5).setAlpha(WAKE.cloud.alpha) : null;
+  }
+  /** Splits a picture into upright strips that tumble down and fade. */
+  function shatter(sc, pic, n, drop, sideways) {
+    if (!pic) return; const tx = pic.texture, w = pic.width / n, k = pic.scaleX;
+    for (let i = 0; i < n; i++) {
+      const f = 'bit' + i; if (!tx.has(f)) tx.add(f, 0, Math.round(i * w), 0, Math.floor(w), pic.height);
+      const m = sc.add.image(pic.x + (i + 0.5) * w * k, pic.y + pic.height * k / 2, tx.key, f).setScale(k).setDepth(pic.depth + 0.05), d = (i / (n - 1 || 1) - 0.5) * 2;
+      sc.tweens.add({ targets: m, y: m.y + drop + (i % 2) * 14, angle: d * 30 + (i % 2 ? 9 : -9), duration: 480, ease: 'Quad.easeIn' }); sc.tweens.add({ targets: m, x: m.x + sideways * (0.6 + i * 0.3), alpha: 0, delay: 180, duration: 420, onComplete: () => m.destroy() });
+    }
+    pic.destroy();
+  }
+  const LESSONS = [   // from = tile where the lesson starts, dot = tile where Dot waits
+    { from: 0, dot: 21, say: 'This way.', act: 'move' },
+    { from: 18, dot: 27, say: 'Up.', act: 'jump' },
+    { from: 34, dot: 40, say: 'Over.', act: 'jump' },
+    { from: 47, dot: 53, say: 'Up. Then up again.', act: 'double' },
+    { from: 60, dot: 70, say: 'Fast. Through it.', act: 'dash' },
+    { from: 76, dot: 85, say: 'Smash.', act: 'slam' },
+    { from: 98, dot: 108, say: 'Good.', act: '' }
+  ];
+  const TOUCH = { move: '[data-k="left"], [data-k="right"]', jump: '[data-k="jump"]', double: '[data-k="jump"]', dash: '.sk-dash', slam: '.sk-slam' };
+  function lessonText(act) {
+    const k = G.Input.keysFor, n = G.Input.keyName, m = G.Input.keys, ph = phone(), up = document.body.classList.contains('ui-portrait'); // upright, pushing the stick up jumps
+    return { move: ph ? 'Slide the stick to walk' : 'Move: ' + k('left') + '  and  ' + k('right'),
+      jump: ph ? (up ? 'Push the stick up to jump' : 'Tap the glowing button to jump') : 'Jump: ' + k('jump'),
+      double: ph ? (up ? 'Push up, let go, and push up again in the air' : 'Jump, then tap jump again in the air') : 'Double jump: press ' + k('jump') + ' again in the air',
+      dash: ph ? 'Tap Sprint to burst through the vines' : 'Sprint: ' + k('dash'),
+      slam: ph ? 'Stand on the cracked slab and tap Smash' : 'Stand on the cracked slab, then ' + n(m.down[0]) + ' + ' + n(m.attack[0]) }[act] || '';
+  }
+  const waking = {
+    create(sc, st) {
+      const cam = sc.cameras.main, z = this.zoom = G.CONFIG.view.zoom;   // same view as the Wondervault stages
+      sc.field = makeField(sc, -30);
+      const land = wakingMap(), map = sc.make.tilemap({ data: land, tileWidth: T, tileHeight: T });
+      sc.layer = map.createLayer(0, map.addTilesetImage('pro_tiles', 'pro_tiles', T, T, 0, 0), 0, 0).setDepth(5); sc.layer.setCollision(G.TILE.SOLID).setVisible(false);
+      const W = map.widthInPixels, H = map.heightInPixels;
+      sc.physics.world.setBounds(0, -400, W, H + 900);
+      sc.phase = st.phase || 'intro';
+      const x = st.x || (sc.phase === 'storm' ? 108 * T : 12 * T);
+      let y = st.y || FLOOR; WAKE.solids.forEach((r) => { if (x > r[0] - 6 && x < r[2] + 6 && y > r[1]) y = r[1]; }); // an older save may be where the log or boulder now is
+      const p = sc.p = new G.Player(sc, x, y);
+      p.startAttack = p.startAirStab = p.startThrow = () => {};          // no sword yet
+      sc.physics.add.collider(p.rect, sc.layer); sc.solids = WAKE.solids; sc.onRock = false;
+      WAKE.solids.forEach(([a, b, c, d], i) => { const r = sc.add.zone((a + c) / 2, (b + d) / 2, c - a, d - b); sc.physics.add.existing(r, true); sc.physics.add.collider(p.rect, r, null, () => i !== 1 || !sc.onRock); });
+      sc.lying = 0; sc.auto = 0; sc.dotLead = 0; sc.stormAt = -0.3; sc.stormGoal = -0.3; sc.stormGap = 140; sc.ride = -1; sc.lesson = -1;
+      sc.vine = null; sc.onDot = sc.add.image(0, 0, 'pro_ride').setDepth(19.2).setVisible(false);
+      if (x < 75 * T) { sc.vine = sc.add.zone(WAKE.vine.x, FLOOR - 150, WAKE.vine.w, 300); sc.physics.add.existing(sc.vine, true); sc.vineHit = sc.physics.add.collider(p.rect, sc.vine); }
+      dressWaking(sc); sc.onBreak = () => { shatter(sc, sc.slabPic, 4, 70, 4); sc.slabPic = null; };
+      sc.dotY = FLOOR; sc.morph = 0; sc.dotWas = null; sc.hop = 0; sc.hopTw = null; sc.landT = 0; sc.dot = sc.img('pro_dot', x + 40, FLOOR, 19, dotK()).setOrigin(0.5, (134 - 4 / dotK()) / 136) /* feet 4 px into the grass, like Cymon */.setVisible(sc.phase !== 'intro');
+      sc.bubble = sc.add.text(0, 0, '', { fontFamily: 'Georgia, serif', fontSize: '36px', color: '#2a1838', backgroundColor: '#fffdf4', padding: { x: 20, y: 12 } }).setOrigin(0.5, 1).setScale(0.3).setDepth(40).setVisible(false);
+      sc.storm = makeStorm(sc, 24); sc.air = makeAir(sc, -4, 27.5); sc.airOn = 0;
+      cam.setZoom(z).setBounds(0, 0, W, H).setBackgroundColor('#2a1f17'); cam.startFollow(p.rect, true, 0.12, 0.12); cam.setFollowOffset(0, 20); cam.roundPixels = true;
+      const post = () => {
+        p.syncVisual();
+        if (sc.ride >= 0) {   // hop from where he stands onto Dot's back
+          const k = Math.min(1, sc.ride / 0.35), tx = sc.dot.x + 3, ty = sc.dot.y - 15; if (k >= 1) { p.spr.setVisible(false); seat(sc.onDot, sc.dot); return; }
+          p.spr.setFlipX(false).setAngle(6 * k).setDepth(18).setPosition(p.spr.x + (tx - p.spr.x) * k, p.spr.y + (ty - p.spr.y) * k - Math.sin(k * Math.PI) * 26); return;
+        } if (sc.lying) { p.spr.setAngle(sc.lying); p.spr.y -= 5; p.spr.x -= Math.sign(sc.lying) * 12; } else if (!sc.tweens.isTweening(p.spr)) p.spr.setAngle(0); };
+      sc.events.on('postupdate', post); sc.events.once('shutdown', () => sc.events.off('postupdate', post));
+      if (sc.phase === 'intro') { G.UI.zoneTitle('THE WAKING'); Talk.start(sc, STORY.intro, st.line, () => { sc.phase = 'tut'; }); }
+      if (sc.phase === 'storm') this.startStorm(sc, st.line);
+    },
+    startStorm(sc, line) {
+      const p0 = sc.p; sc.phase = 'storm'; sc.ride = -1; setHint(''); teach(''); sc.bubble.setVisible(false); this.dotStop(sc);
+      sc.dot.setPosition(Math.max(sc.p.body.center.x + 34, 108 * T), FLOOR).setVisible(true).setAlpha(1);
+      Talk.start(sc, STORY.storm, line, () => { sc.ride = 0; sc.auto = 0; p0.facing = 1; G.Audio.play('mount'); });
+    },
+    dotStop(sc) { sc.tweens.killTweensOf(sc.dot); if (sc.hopTw) { sc.hopTw.stop(); sc.hopTw = null; } sc.hop = 0; sc.run = 0; },
+    /** Dot goes to a tile: he runs along the ground and jumps over the log, the pit and the boulder (DOT_WAY). */
+    dotTo(sc, tile, quick) {
+      const d = sc.dot, x0 = d.x, x1 = tile * T, air = d.y < dotFloor(x0) - 5; this.dotStop(sc); d.setAlpha(1); // air: he was already mid-jump
+      if (quick) { d.setPosition(x1, FLOOR); return; }
+      if (tile > 100 || x1 < x0) { sc.tweens.add({ targets: d, alpha: 0, duration: 250, onComplete: () => { d.setPosition(x1, FLOOR); sc.tweens.add({ targets: d, alpha: 1, duration: 250 }); } }); return; }
+      const legs = []; let at = { x: x0, y: d.y }, total = 0;
+      DOT_WAY.filter((w) => w[0] > x0 + 6 && w[0] < x1 - 6).concat([[x1, 0]]).forEach(([x, hop], i) => {
+        const jump = !!hop || (i === 0 && air), to = { x, y: dotFloor(x) }, time = jump ? 330 + (x - at.x) * 2.2 : (x - at.x) / CFG.dotRun * 1000;
+        legs.push({ a: at, b: to, jump, t0: total, time }); total += time; at = to;
+      });
+      sc.run = 1; sc.hopTw = sc.tweens.addCounter({ from: 0, to: total, duration: total, onUpdate: (t) => {
+        const ms = t.getValue(), l = legs.find((q) => ms < q.t0 + q.time) || legs[legs.length - 1], a = l.a, b = l.b, u = U.clamp((ms - l.t0) / l.time, 0, 1);
+        if (!l.jump) { const x = a.x + (b.x - a.x) * u; sc.hop = 0; sc.run = 1; d.setPosition(x, dotFloor(x)); return; }
+        const v = Math.max(0, (u - 0.14) / 0.86), H = 26 + Math.abs(b.y - a.y) * 0.6; sc.run = 0; sc.hop = 0.001 + u; // a short crouch first
+        d.setPosition(a.x + (b.x - a.x) * v, a.y + (b.y - a.y) * v - 4 * H * v * (1 - v));
+      }, onComplete: () => { sc.hop = 0; sc.run = 0; sc.hopTw = null; d.setPosition(x1, FLOOR); } });
+    },
+    update(sc, dt) {
+      const p = sc.p, I = G.Input, cam = sc.cameras.main;
+      if (sc.auto && p.body.center.x < 176 * T) I.held.right = true;
+      walkCurves(sc, p); p.update(dt);
+      const x = p.body.center.x;
+      if (x < 14) { p.body.x = 14 - p.body.width / 2; p.body.setVelocityX(0); }
+      const th = WAKE.thorns; if ((p.body.bottom > th.y && x > th.x0 && x < th.x1) || p.body.top > 26 * T + 20) { sc.burst('leaf', x, p.body.bottom, 10); cam.shake(120, 0.005); p.placeAt(p.lastSafe.x, p.lastSafe.y); p.body.setVelocity(0, 0); p.state = 'normal'; G.Audio.play('hurt'); }
+      if (sc.vine && p.state === 'dash' && Math.abs(sc.vine.x - x) < WAKE.vine.reach) {
+        sc.vineHit.destroy(); for (let i = 0; i < 6; i++) sc.burst('leaf', sc.vine.x, FLOOR - i * 18, 7);
+        sc.vine.destroy(); sc.vine = null; shatter(sc, sc.vinePic, 5, 60, 24 * p.facing); sc.vinePic = null; G.Audio.play('crack'); cam.shake(120, 0.005);
+      }
+      if (sc.phase === 'tut') {
+        let n = 0; LESSONS.forEach((l, i) => { if (x >= l.from * T) n = i; });
+        if (n > sc.lesson) {
+          const first = sc.lesson < 0; sc.lesson = n; const l = LESSONS[n];
+          this.dotTo(sc, l.dot, first && n > 0); sc.bubble.setText(l.say).setVisible(true); setHint(lessonText(l.act)); teach(phone() ? TOUCH[l.act] : '');
+        }
+        if (x > 105 * T && p.grounded && p.state === 'normal') this.startStorm(sc);
+      }
+      if (sc.dotLead) sc.dot.setPosition(Math.max(sc.dot.x, Math.min(x + sc.dotLead, sc.dot.x + 260 * dt)), FLOOR);
+      else if (sc.phase === 'storm') sc.dot.y = FLOOR;
+      sc.bubble.setPosition(sc.dot.x, sc.dot.y - CFG.dotSize - 4).setAlpha(sc.hop || sc.run ? 0 : sc.dot.alpha); // the bubble waits until he stands still
+      sc.stormAt += (sc.stormGoal - sc.stormAt) * Math.min(1, dt * 1.6);
+      const vw = cam.width / this.zoom, vh = cam.height / this.zoom, v = cam.worldView;
+      // the serpent may come close, but its jaws always stay behind Cymon (stormGap = px from him to the storm)
+      sc.stormX = Math.min(v.x + vw * sc.stormAt, x - sc.stormGap); sc.storm(sc.stormX, v.y, vh, sc.t, v.x, FLOOR); sc.field(v.x, FLOOR - 770 * FK, v.x * 0.14);
+      sc.airOn += ((sc.phase === 'storm' ? U.clamp((sc.stormX + 200 - v.x) / 260, 0, 1) : 0) - sc.airOn) * Math.min(1, dt * 2);   // the storm pushes dust and leaves ahead of it
+      sc.air(v.x, v.y, vw, vh, -0.06, 300, sc.airOn, dt, sc.t);
+      if (sc.cloud) { if (sc.cloud.width < v.width) sc.cloud.setSize(Math.ceil(v.width), 124); sc.cloud.setPosition(v.x, v.y); sc.cloud.tilePositionX = v.x * 0.9 + sc.t * WAKE.cloud.speed; }
+      if (sc.ride >= 0) {   // climb on, then gallop out of the picture
+        sc.ride += dt; if (sc.ride > 0.45) sc.dot.setPosition(sc.dot.x + Math.min(1, sc.ride - 0.45) * 760 * dt + 60 * dt, FLOOR);
+        if (sc.ride > 1.35) sc.go('chase');
+      }
+      animDot(sc, dt);
+    },
+    save(sc) { return { phase: sc.phase, line: Talk.on ? Talk.i : 0, x: Math.round(sc.phase === 'tut' ? sc.p.lastSafe.x : sc.p.body.center.x), y: sc.phase === 'tut' ? sc.p.lastSafe.y : FLOOR }; }
+  };
+
+  /* ---------- shared by the chase and the fall ---------- */
+  /** Health bar in the chase and the fall: every hit takes a third. Status.html draws it. */
+  function drawHealth(hits, max) { const k = Math.max(0, 1 - hits / max); if (G.hudHealth !== k) { G.hudHealth = k; G.UI.updateHUD(); } }
+  function takeHit(sc, max, who) {   // who = 'cymon' or 'dot': the one who got hit cries out. Returns true when that was the last hit
+    if (G.adminFlags.god) { sc.inv = 1; return false; }
+    sc.hits++; sc.inv = 1.3; G.Audio.play('hurt'); sc.cameras.main.shake(180, 0.008);
+    if (who === 'dot') { if (G.Sounds) G.Sounds.play('dotHurt'); } else if (G.Voice) G.Voice.say('hurt');   // dotHurt stays silent until his recording is in Sounds.html
+    return sc.hits >= max;
+  }
+  const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+
+  /* ========== STEP 2: Serpent chase (random, faster and faster, ends at the cliff) ========== */
+  const GY = 292;   // ground height on screen
+  const LAND_K = 5536 / 6 / 2048, FOG_K = 5360 / 6 / 256;   // his pictures at the size of his map (6 painted pixels = 1 game pixel)
+  const KINDS = {   // w, h = hit box, a little smaller than the picture (pw, ph), so near misses feel fair; duck = hangs from above
+    stone1: { tex: 'ch_stone1', pw: 31, ph: 22, w: 22, h: 16 }, stone2: { tex: 'ch_stone2', pw: 32, ph: 25, w: 24, h: 19 },
+    boulder: { tex: 'ch_boulder', pw: 36, ph: 30, w: 26, h: 23 }, mossy: { tex: 'ch_mossy', pw: 32, ph: 30, w: 22, h: 23 },
+    log: { tex: 'ch_log', pw: 38, ph: 25, w: 30, h: 19 }, stump: { tex: 'ch_stump', pw: 34, ph: 37, w: 20, h: 25 },
+    bramble: { tex: 'ch_bramble', pw: 48, ph: 33, w: 34, h: 23 }, thorns: { tex: 'ch_thorns', pw: 37, ph: 23, w: 27, h: 17 },
+    pillar1: { tex: 'ch_pillar1', pw: 129, ph: 256, w: 48, h: 0, duck: true }, pillar2: { tex: 'ch_pillar2', pw: 116, ph: 256, w: 48, h: 0, duck: true },
+    vine: { tex: 'ch_vine', pw: 76, ph: 256, w: 44, h: 0, duck: true }
+  };
+  const chaseSpeed = (d, W) => { const c = CFG.chase; return (c.speedStart + (c.speedEnd - c.speedStart) * Math.min(1, d / c.length)) * U.clamp(W / 640, 0.8, 1); };
+  /** The next random obstacle after position 'from'. Pure function, so it can be tested without drawing. */
+  function nextObstacle(from, rng, W, before) {   // before = the kind that came last, so the same one never comes twice in a row
+    const c = CFG.chase, f = from / c.length, woods = f > 0.45, list = woods ? ['stump', 'bramble', 'thorns', 'log', 'mossy', 'pillar1', 'pillar2', 'vine'] : f > 0.12 ? ['stone2', 'boulder', 'mossy', 'log', 'stump', 'pillar1', 'vine'] : ['stone1', 'stone2', 'boulder', 'log'];
+    const pick = Math.floor(rng() * list.length), kind = list[pick] === before ? list[(pick + 1) % list.length] : list[pick], gap = c.gapStart + (c.gapEnd - c.gapStart) * f + rng() * 0.75;
+    return { kind: KINDS[kind].duck && f < 0.3 ? 'stone1' : kind, x: from + chaseSpeed(from, W) * gap };
+  }
+  const CHASE_LINES = [[0.06, C, 'This is the BEST worst day!'], [0.5, C, 'Are the trees... humming?']];
+  const CLIFF_LINES = [[2900, C, 'Is that the way out?'], [2150, C, 'Dot.'], [1650, C, 'Dot. DOT. That\u2019s a cliff. That is a whole entire\u2014'], [650, D, 'Hold on.']];
+  const chase = {
+    create(sc, st) {
+      const W = sc.flat(); sc.rng = U.rng(Date.now());
+      sc.d = st.d || 0; sc.hits = st.hits || 0; sc.inv = 1; sc.y = 0; sc.vy = 0; sc.duck = false; sc.slow = 0; sc.leap = 0; sc.dead = false; sc.snap = false; sc.hintT = 0; sc.buf = 0; sc.obs = []; sc.last = sc.d + W; sc.said = -1; sc.cliffSaid = 0; sc.hinted = {};
+      sc.field = makeField(sc, -30); sc.abyss = sc.add.image(0, 190, 'pro_abyss').setOrigin(0).setDepth(-5);
+      sc.ground = sc.add.tileSprite(0, GY - 8, 3000, 115, 'ch_land').setOrigin(0).setTileScale(LAND_K).setDepth(2);
+      sc.cliff = sc.add.rectangle(0, GY + 14, 8, 106, 0x1d140d, 0.55).setOrigin(1, 0).setDepth(3);   // shaded edge of the cliff
+      sc.fog = sc.add.tileSprite(0, 0, 3000, 114, 'ch_fog').setOrigin(0).setTileScale(FOG_K, 120 / 32).setDepth(16); sc.light = sc.add.rectangle(0, 0, 3000, 360, 0xfff2d9, 0.078).setOrigin(0).setDepth(18);   // his fog and his warm light over everything
+      sc.horn = sc.img('pro_deer', 0, 0, 10, deerK()).setOrigin(DEER_X, DEER_Y); sc.turns = 0; sc.rider = sc.add.image(0, 0, 'pro_ride').setDepth(10.5);
+      sc.storm = makeStorm(sc, 14); sc.air = makeAir(sc, -4, 17.5); sc.sx = -60; sc.airV = 300;
+      G.UI.zoneTitle('DUST AND THORNS'); if (G.Voice) G.Voice.load();
+    },
+    update(sc, dt) {
+      const c = CFG.chase, I = G.Input, W = sc.flat(), hx = Math.round(W * 0.31), end = c.length;
+      sc.inv = Math.max(0, sc.inv - dt); sc.slow = Math.max(0, sc.slow - dt);
+      const v = sc.dead ? 0 : chaseSpeed(sc.d, W) * (sc.leap ? 0.3 : sc.slow > 0 ? 0.72 : 1);
+      if (!sc.busy || sc.leap) sc.d += v * dt;
+      /* Dot: jump (hold = higher), duck, fall faster with down */
+      const air = sc.y < 0 || sc.vy < 0;
+      if (I.pressed.jump) sc.buf = 0.12; else sc.buf = (sc.buf || 0) - dt;
+      if (!sc.leap && !sc.dead) {
+        if (!air && sc.buf > 0) { sc.vy = -c.jump; sc.buf = 0; G.Audio.play('jump'); sc.burst('dust', hx, GY, 5); }
+        sc.duckMin = I.pressed.down ? 0.35 : Math.max(0, (sc.duckMin || 0) - dt); const low = (I.held.down || sc.duckMin > 0) && !air; // a quick tap still ducks for a moment
+        if (low && !sc.duck) sc.duckT = 0; if (!low && sc.duck) sc.upT = 0.09; sc.duck = low;
+      }
+      if (air || sc.vy < 0 || sc.leap) {
+        sc.vy += (sc.leap ? 620 : (sc.vy < 0 && I.held.jump ? c.gravityHold : c.gravityFall) * (I.held.down ? 1.6 : 1)) * dt; sc.y += sc.vy * dt;
+        if (sc.y >= 0 && !sc.leap) { sc.y = 0; sc.vy = 0; sc.burst('dust', hx, GY, 4); }
+      }
+      /* obstacles */
+      while (!sc.leap && sc.last < sc.d + W + 260 && sc.last < end - 3300) {
+        const o = nextObstacle(sc.last, sc.rng, W, sc.kind); sc.last = o.x; sc.kind = o.kind; if (o.x > end - 3300) break;
+        const k0 = KINDS[o.kind], z = k0.duck ? c.hangSize : c.hazardSize, k = o.k = { duck: k0.duck, w: k0.w * z, h: k0.h * (1 + (z - 1) * 0.6) }, pz = z * (0.94 + sc.rng() * 0.12);   // the hit box grows less than the picture, so every jump stays possible
+        o.img = sc.img(k0.tex, 0, k.duck ? GY - 40 : GY + 5, 11).setOrigin(0.5, 1).setDisplaySize(k0.pw * pz, k0.ph * pz).setFlipX(sc.rng() < 0.5);
+        sc.obs.push(o);
+      }
+      const me = { x: hx - 15, y: GY + sc.y - (sc.duck ? 26 : 48), w: 30, h: sc.duck ? 24 : 46 };
+      sc.obs = sc.obs.filter((o) => {
+        const x = hx + o.x - sc.d; o.img.x = x;
+        if (x < -110) { o.img.destroy(); return false; }
+        const type = o.k.duck ? 'duck' : 'jump';
+        if (!sc.hinted[type] && x < W * 0.95) { sc.hinted[type] = 1; sc.hintT = 2.6; const ph = phone(); setHint(type === 'jump' ? (ph ? 'Tap jump. Hold it to jump higher.' : 'Jump: ' + I.keysFor('jump') + ' (hold = higher)') : (ph ? 'Hold the glowing button to duck' : 'Duck: hold ' + I.keysFor('down'))); teach(ph ? (type === 'jump' ? TOUCH.jump : '[data-k="down"]') : ''); }
+        const box = o.k.duck ? { x: x - o.k.w / 2, y: 0, w: o.k.w, h: GY - 42 } : { x: x - o.k.w / 2, y: GY - o.k.h, w: o.k.w, h: o.k.h };
+        if (!sc.inv && !sc.dead && !sc.leap && overlap(me, box)) {
+          sc.slow = 0.5; sc.burst('stone', hx + 10, GY - 14, 10);
+          if (takeHit(sc, c.hits, o.k.duck ? 'cymon' : 'dot')) this.caught(sc);   // hanging things hit Cymon's head, things on the ground hit Dot
+        }
+        return true;
+      });
+      if (sc.hintT > 0 && (sc.hintT -= dt) <= 0) { setHint(''); teach(''); }
+      /* story lines on the run */
+      const f = sc.d / end; CHASE_LINES.forEach((l, i) => { if (f >= l[0] && f < l[0] + 0.05 && sc.said < i) { sc.said = i; caption(l[1], l[2], 2.4); } });
+      while (sc.cliffSaid < CLIFF_LINES.length && end - sc.d < CLIFF_LINES[sc.cliffSaid][0]) { const l = CLIFF_LINES[sc.cliffSaid++]; caption(l[1], l[2], 1.7); }
+      /* the cliff */
+      if (!sc.leap && sc.d >= end - 26) { sc.leap = sc.t; sc.vy = -330; sc.y = Math.min(sc.y, -1); sc.duck = false; G.Audio.play('mount'); setHint(''); teach(''); }
+      if (sc.leap && sc.t - sc.leap > 0.55 && !sc.snap) { sc.snap = true; G.Audio.play('crack'); sc.cameras.main.shake(260, 0.012); }
+      if (sc.leap && sc.t - sc.leap > 1.35) sc.go('fall');
+      drawHealth(sc.hits, c.hits);
+      this.draw(sc, dt, W, hx, end);
+    },
+    caught(sc) {
+      sc.dead = true; sc.slow = 0; caption('', 'The serpent caught you. Again!', 1.4); cap.textContent = 'The serpent caught you. Again!'; G.Audio.play('slam');
+      sc.time.delayedCall(850, () => sc.go('chase', true));
+    },
+    draw(sc, dt, W, hx, end) {
+      const c = CFG.chase;
+      const edge = hx + end - sc.d; sc.field(0, GY - 770 * FK, 560 + sc.d * c.backSpeed); sc.abyss.setPosition(0, 176).setDisplaySize(W, 190).setAlpha(U.clamp((W + 500 - edge) / 700, 0, 1));
+      const gw = Math.min(W + 20, Math.max(0, edge)); sc.ground.setSize(Math.max(1, gw), 115).setVisible(gw > 1).tilePositionX = sc.d / LAND_K; sc.fog.tilePositionX = sc.d * c.backSpeed / FOG_K;
+      sc.cliff.setPosition(edge, GY + 14).setVisible(edge < W + 40);
+      sc.turns += dt * (2.3 + (chaseSpeed(sc.d, W) - 270) / 230 * 0.9) * (sc.slow > 0 ? 0.75 : 1); // strides per second: faster as the chase speeds up
+      const up = sc.y < 0, g = gallop(sc.turns), by = GY + sc.y - (up || sc.dead ? 0 : g.lift) + 1, k = deerK(),
+        pose = sc.dead ? 17 : up ? (sc.vy < -c.jump * 0.8 ? 8 : sc.vy < 120 ? 9 : sc.y < -22 ? 1 : 2) : g.frame, blink = sc.inv > 0 && sc.inv < 1.3 && sc.hits && Math.floor(sc.inv * 12) % 2;
+      /* pro_duck: 0 = head goes down, 1 2 3 = low run (gathered, reaching, stretched), 4 = head comes up */
+      sc.duckT = (sc.duckT || 0) + dt; sc.upT = up ? 0 : Math.max(0, (sc.upT || 0) - dt); sc.low = (sc.low || 0) + ((sc.duck ? 1 : 0) - (sc.low || 0)) * Math.min(1, dt * 16);
+      const dk = !sc.dead && (sc.duck || sc.upT > 0), df = !sc.duck ? 4 : sc.duckT < 0.07 ? 0 : [1, 2, 3, 2][Math.floor(sc.turns * 4) % 4];
+      sc.horn.setTexture(dk ? 'pro_duck' : 'pro_deer', dk ? df : pose).setOrigin(dk ? 99 / 256 : DEER_X, DEER_Y).setPosition(hx, dk ? GY + 1 : by).setScale(k, k * (1 - 0.16 * sc.low)).setAngle(up ? U.clamp(sc.vy / 30, -12, 12) : sc.dead || dk ? 0 : Math.sin(sc.turns * 6.283) * 1.5).setAlpha(blink ? 0.4 : 1);
+      seat(sc.rider, sc.horn, dk && sc.duck); sc.rider.setAlpha(blink ? 0.4 : 1);
+      const near = [34, 56, 74, hx + 8][sc.dead ? 3 : Math.min(sc.hits, 2)] * (sc.dead ? 1 : W / 640);
+      sc.sx += ((sc.leap ? Math.min(edge + (sc.snap ? 20 : 0), hx - 72) : near) - sc.sx) * Math.min(1, dt * (sc.leap ? 7 : 2.5));
+      sc.storm(sc.sx, 0, 330, sc.t, 0, GY);
+      sc.airV += ((sc.dead || sc.leap ? 120 : chaseSpeed(sc.d, W) * 1.25) - sc.airV) * Math.min(1, dt * 3); sc.air(0, 0, W, 360, Math.PI + 0.05, sc.airV, 1, dt, sc.t);   // they run right, so the air streams left
+    },
+    save(sc) { return sc.leap ? { step: 'fall' } : { d: sc.dead ? 0 : Math.round(sc.d), hits: sc.dead ? 0 : sc.hits }; }
+  };
+
+  /* ========== STEP 3: Dot the parachute (dodge the way down) ========== */
+  const HY = 128;   // where they hang on screen
+  const fallSpeed = (d) => { const c = CFG.fall; return c.speedStart + (c.speedEnd - c.speedStart) * Math.min(1, d / c.length); };
+  /** Next obstacle on the way down. Odd rows: short broken ledges on one or both walls. Even rows: one or two floating rocks right in the way.
+      There is always an opening at least twice as wide as the parachute. Pure function, so it can be tested without drawing. */
+  function nextLedge(prev, rng, lane) {
+    const c = CFG.fall, f = Math.min(1, prev.y / c.length), n = (prev.n || 0) + 1, max = Math.min(c.ledge, lane * 0.32);
+    const y = prev.y + c.spaceStart + (c.spaceEnd - c.spaceStart) * f + (420 - lane) * 0.35 + rng() * 34; // a narrow screen gets a little more room
+    if (n % 2 === 0) {
+      const x = U.clamp(prev.mid + (rng() - 0.5) * 50, 80, lane - 80), rocks = [x];
+      if (rng() < 0.15 + 0.35 * f) rocks.push(U.clamp(x + (x < lane / 2 ? 1 : -1) * (c.rock + 108 + rng() * 20), 30, lane - 30)); // two rocks happen more often near the end
+      return { y, n, rocks, ledges: [], mid: U.clamp(x + (rng() < 0.5 ? -1 : 1) * 62, 60, lane - 60) };
+    }
+    let l = max * (0.55 + rng() * 0.45), r = max * (0.55 + rng() * 0.45); if (rng() < 0.22) { if (rng() < 0.5) l = 0; else r = 0; }
+    return { y, n, rocks: [], ledges: [l, r], mid: U.clamp(prev.mid + (rng() - 0.5) * 90, l + 45, lane - r - 45) };
+  }
+  /* v0.5.4 His broken ledges (about half as big since v0.8.0). Numbers are pixels of his drawings: tip = where the stone ends, y = its top, b = the solid parts [x, y, w, h]. */
+  const LEDGES = {
+    ob1: { w: 962, h: 595, tip: 954, y: 190, b: [[432, 192, 145, 155], [577, 192, 145, 155], [722, 190, 116, 155], [838, 190, 116, 155], [432, 347, 60, 95]] },
+    ob2: { w: 631, h: 180, tip: 612, y: 12, b: [[10, 18, 100, 150], [110, 18, 100, 150], [210, 18, 100, 150], [310, 18, 100, 150], [410, 22, 85, 145], [495, 14, 65, 85], [560, 10, 45, 45]] },
+    ob3: { w: 631, h: 232, tip: 612, y: 32, b: [[10, 45, 100, 138], [110, 45, 100, 138], [210, 45, 100, 138], [310, 45, 100, 138], [410, 40, 80, 140], [490, 30, 65, 85], [555, 30, 50, 45]] }
+  };
+  /** Puts his art on one row: a small round tower with an arm, or a slab, flipped for the right wall and tilted a little; and his rocks, floating. */
+  function dressLedge(sc, l, lane) {
+    l.parts = []; l.boxes = []; const R = sc.rng, lean = (n) => (R() - 0.5) * 2 * n;
+    const put = (dir, key, sx, sy, tip, tilt, depth) => {
+      const a = LEDGES[key], x = dir > 0 ? tip : lane - tip, r = tilt * dir * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+      if (!sc.textures.exists('fall_' + key)) { l.boxes.push({ x: dir > 0 ? 0 : x, y: 4, w: tip, h: 28 }); return; }
+      l.parts.push({ x, y: 0, bob: 0, im: sc.add.image(0, -500, 'fall_' + key).setOrigin(dir > 0 ? a.tip / a.w : 1 - a.tip / a.w, a.y / a.h).setDisplaySize(a.w * sx, a.h * sy).setFlipX(dir < 0).setAngle(tilt * dir).setDepth(depth) });
+      a.b.forEach(([bx, by, bw, bh]) => { const px = (bx + bw / 2 - a.tip) * sx * dir, py = (by + bh / 2 - a.y) * sy, w = bw * sx, h = bh * sy - 4; l.boxes.push({ x: x + px * c - py * s - w / 2, y: px * s + py * c - h / 2, w, h }); });
+    };
+    l.ledges.forEach((w, i) => {
+      if (w < 8) return; const dir = i ? -1 : 1, s = 0.2 + R() * 0.03;
+      if (w < 100 && R() < 0.4) put(dir, 'ob1', w / 522, w / 522, w, lean(2.5), 6); else put(dir, R() < 0.5 ? 'ob2' : 'ob3', Math.max(s, (w + 14) / 612), s, w, lean(6), 4.5);
+    });
+    l.rocks.forEach((x) => { const im = rockImg(sc), z = CFG.fall.rock; im.setScale(im.scaleX * z / im.displayWidth).setAngle(lean(10)).setFlipX(R() < 0.5); l.parts.push({ x, y: 0, bob: 1 + R() * 6, im, a: R() * 360, spin: (R() < 0.5 ? -1 : 1) * CFG.fall.rockSpin * (0.7 + R() * 0.6) }); l.boxes.push({ x: x - z * 0.34, y: -z * 0.34, w: z * 0.68, h: z * 0.68 }); });   // it turns, so its hit box is square
+  }
+  const rockImg = (sc) => { const k = 'fall_rock' + (1 + Math.floor(sc.rng() * 3)); if (!sc.textures.exists(k)) return sc.img('pro_stone', 0, -40, 8); return sc.img(k, 0, -40, 8, (k === 'fall_rock2' ? 38 : 31) / sc.textures.get(k).getSourceImage().width); };
+  /** A see-through red bar down the path of a falling rock. k = 0 (faint) to 1 (bright). */
+  const warnBar = (g, x, top, k) => { g.fillStyle(0xff2020, 0.08 + 0.26 * k); g.fillRect(x - 17, top, 34, 360 - top); g.fillStyle(0xff5a4a, 0.2 + 0.6 * k); g.fillRect(x - 17, top, 1.5, 360 - top); g.fillRect(x + 15.5, top, 1.5, 360 - top); };
+  let fallAgain = false; // true when the fall starts over after three knocks
+  const fall = {
+    create(sc, st) {
+      const W = sc.flat(); sc.rng = U.rng(Date.now()); sc.lane = Math.min(420, W - 60);
+      sc.d = st.d || 0; sc.hits = st.hits || 0; sc.inv = 1; sc.x = sc.lane / 2; sc.vx = 0; sc.led = []; sc.prev = { y: sc.d + 330, mid: sc.lane / 2 }; sc.stones = []; sc.stoneT = 5; sc.gust = 0; sc.gustT = 8; sc.dead = false; sc.end = false; sc.cap = 0;
+      sc.sky = sc.add.image(0, 0, 'pro_fall').setOrigin(0.5, 0).setScale((sc.lane + 60) / 1080).setDepth(-30);
+      sc.walls = [0, 1].map(() => sc.add.tileSprite(0, 0, 100, 360, 'pro_wall').setOrigin(0).setTileScale(0.5).setDepth(5));
+      sc.air = makeAir(sc, -4, 11); sc.airA = -Math.PI / 2;
+      sc.g = sc.add.graphics().setDepth(6); sc.floor = sc.add.rectangle(0, 400, 1000, 200, 0x5b7f34).setOrigin(0).setDepth(7);
+      /* pro_chute: 0 to 2 = pronghorn (leap, gather, facing us); 3 to 6 = spreading out, wings, dome; 7 8 = parachute, 8 = settled */
+      sc.shape0 = fallAgain || st.d ? 8 : 0; fallAgain = false; sc.shapeT = -0.4; sc.puffed = sc.shape0 === 8; sc.heard = sc.quiet = false; // the change plays only after the leap; starting again, he already hangs from the open parachute
+      sc.chute = sc.img('pro_chute', 0, 0, 10).setFrame(sc.shape0).setOrigin(0.5, 0.98); sc.man = sc.add.image(0, 0, 'pro_ride').setOrigin(RIDE.ox, RIDE.oy).setScale(RIDE.h / pics.ride.height).setDepth(9); // still riding until Dot lets go
+      sc.hang = sc.add.image(0, 0, 'pro_hang').setOrigin(0.5, 0.085).setScale(CFG.fall.dome * 0.412 / 260).setDepth(9).setVisible(false); // his fists are at 0.085 of the picture
+      sc.glide = sc.add.image(0, 0, 'pro_glide').setOrigin(0.505, 0.763).setScale(CFG.fall.dome / 263.5).setDepth(9).setVisible(false); // Cymon and the open parachute in one picture; it turns around his fists
+      sc.wind = sc.add.particles(0, 0, 'px', { x: { min: 0, max: 1000 }, y: { min: 0, max: 360 }, lifespan: 700, speedX: { min: 260, max: 420 }, scaleX: 9, scaleY: 0.5, alpha: { start: 0.7, end: 0 }, frequency: 22, emitting: false }).setDepth(12);
+      sc.heads = sc.add.image(0, 0, 'pro_serpent', 7).setScale(0.42 / 1.92).setAngle(24).setDepth(8); setHint(phone() ? 'Steer with the stick' : 'Steer: ' + G.Input.keysFor('left') + '  and  ' + G.Input.keysFor('right')); teach(phone() ? TOUCH.move : ''); sc.hintT = 4;
+      if (G.Voice) G.Voice.load();
+      if (!st.d) { caption('', 'Checkpoint', 1.6); cap.textContent = 'Checkpoint \u2014 game saved'; } // at the bottom, so it never covers Dot
+    },
+    update(sc, dt) {
+      const c = CFG.fall, I = G.Input, W = sc.flat(), lane = sc.lane, L = (W - lane) / 2, go = !sc.end && !sc.dead;
+      sc.inv = Math.max(0, sc.inv - dt); if (sc.hintT > 0 && (sc.hintT -= dt) <= 0) { setHint(''); teach(''); }
+      if (!sc.dead) sc.d += fallSpeed(sc.d) * dt * (sc.end ? 0.5 : 1);
+      if (sc.cap < 1 && sc.d > 200 && sc.d < 600) { sc.cap = 1; caption(C, 'You\u2019re a parachute.', 1.9); }
+      if (sc.cap === 1 && sc.d > 440) { sc.cap = 2; caption(D, 'Mm-hm.', 1.6); }
+      /* steering */
+      const dir = go ? (I.held.right ? 1 : 0) - (I.held.left ? 1 : 0) : 0;
+      sc.vx = U.approach(sc.vx, dir * c.steer, 1300 * dt);
+      sc.x += (sc.vx + (go ? sc.gust * 55 : 0)) * dt; if (sc.x < 34 || sc.x > lane - 34) { sc.x = U.clamp(sc.x, 34, lane - 34); sc.vx = 0; }
+      /* wind gusts */
+      sc.gustT -= dt; if (sc.gustT <= 0 && go) { if (sc.gust) { sc.gust = 0; sc.gustT = 4 + sc.rng() * 4; sc.wind.stop(); } else { sc.gust = sc.rng() < 0.5 ? -1 : 1; sc.gustT = 1.6; sc.wind.speedX = sc.gust > 0 ? { min: 260, max: 420 } : { min: -420, max: -260 }; sc.wind.start(); G.Audio.play('dash'); } }
+      if (!go) sc.wind.stop();
+      /* broken towers and falling stones */
+      while (sc.prev.y < sc.d + 420 && sc.prev.y < c.length - 330) { sc.prev = nextLedge(sc.prev, sc.rng, lane); dressLedge(sc, sc.prev, lane); sc.led.push(sc.prev); }
+      sc.led = sc.led.filter((l) => l.y - sc.d > -260 || l.parts.forEach((p) => p.im.destroy()));
+      sc.stoneT -= dt; if (sc.stoneT <= 0 && go && !sc.gust && sc.d < c.length - 500) { sc.stoneT = 3.4 + sc.rng() * 2.4; sc.stones.push({ x: U.clamp(sc.x + (sc.rng() - 0.5) * 60, 15, lane - 15), y: -20, wait: 1.3, img: rockImg(sc), a: sc.rng() * 360, spin: (sc.rng() < 0.5 ? -1 : 1) * (0.35 + sc.rng() * 0.6), t: 0 }); }
+      const lean = Math.sin((sc.tilt || 0) * Math.PI / 180) * 62, boxes = [{ x: sc.x - 6, y: HY + 6, w: 12, h: 28 }, { x: sc.x + lean - 30, y: HY - 80, w: 60, h: 42 }], // Cymon, and the canopy where it leans
+        g = sc.g; g.clear();
+      const bump = (b) => { if (sc.inv || !go) return; const hit = boxes.findIndex((m) => overlap(m, b)); if (hit >= 0) { sc.burst('stone', L + sc.x, HY, 12); if (takeHit(sc, c.hits, hit ? 'dot' : 'cymon')) { sc.dead = true; cap.textContent = 'Too many knocks. Back to the cliff!'; cap.classList.add('on'); capT = 1.4; fallAgain = true; sc.time.delayedCall(850, () => sc.go('fall')); } } };
+      sc.walls.forEach((w, i) => { w.setPosition(i ? W - L : 0, 0).setSize(L + 1, 360); w.tilePositionY = sc.d * 2; w.tilePositionX = i ? 0 : -(L + 1) * 2; });
+      g.fillStyle(0x2f241b, 0.55); g.fillRect(L - 5, 0, 5, 360); g.fillRect(W - L, 0, 5, 360);
+    sc.led.forEach((l) => { // his broken towers and slabs; each hit area follows the tilt of the stone
+      const y = l.y - sc.d; l.parts.forEach((p) => { p.im.setPosition(L + p.x, y + p.y + (p.bob ? Math.sin(sc.t * 1.6 + p.bob) * 2.5 : 0)); if (p.spin) p.im.setAngle(p.a + sc.t * p.spin); }); l.boxes.forEach((b) => bump({ x: b.x, y: y + b.y, w: b.w, h: b.h }));
+    });
+      sc.stones = sc.stones.filter((s) => {
+        s.wait -= dt; if (s.wait > 0) { warnBar(g, L + s.x, 0, 0.5 - 0.5 * Math.cos((1.3 - s.wait) * 6.283 * 2.3)); return true; }   // three soft blinks
+        s.y += 250 * dt; if (s.y < HY) warnBar(g, L + s.x, Math.max(0, s.y), 0.35); s.img.setPosition(L + s.x, s.y).setAngle(s.a + s.y * s.spin); if (s.y > 390) { s.img.destroy(); return false; }
+        bump({ x: s.x - 10, y: s.y - 9, w: 20, h: 18 }); return true;
+      });
+      /* landing */
+      const floorY = c.length + 40 - sc.d + HY; sc.floor.setPosition(0, floorY).setSize(W, 400);
+      if (sc.d >= c.length && !sc.end) { sc.end = true; setHint(''); }
+      if (floorY <= HY + 38 && !sc.busy && sc.end) { G.Audio.play('land'); sc.burst('dust', L + sc.x, floorY, 16); sc.go('ruins'); }
+      drawHealth(sc.hits, c.hits);
+      sc.sky.setPosition(W / 2 - (sc.x - lane / 2) * 0.12, -(sc.sky.displayHeight - 360) * Math.min(1, sc.d / c.length));   // sinks from the clouds to the meadow
+      sc.heads.setPosition(L + 30, 26 - sc.d * 0.8).setVisible(sc.d < 160);
+      sc.airA += (-Math.PI / 2 + sc.gust * 0.95 - sc.airA) * Math.min(1, dt * 2.5); sc.air(0, 0, W, 360, sc.airA, sc.dead ? 60 : fallSpeed(sc.d) * 1.9, 0.7, dt, sc.t);   // falling: the air rushes up, and a gust bends it sideways
+      const sway = Math.sin(sc.t * 2) * 2.5 + sc.vx * 0.04, a = sc.inv > 0 && sc.hits && Math.floor(sc.inv * 12) % 2 ? 0.4 : 1;
+      /* Dot changes shape. Long version: he is a pronghorn under Cymon, shoots up behind him, opens well above him, then the strings drop into Cymon's hands. The short version starts with Dot already spread out above him. */
+      sc.shapeT += dt; const n = 8 - sc.shape0, q = U.clamp(sc.shapeT / 0.11, 0, n), at = sc.shape0 + q, fr = Math.floor(at), soft = (v) => { const u = U.clamp(v, 0, 1); return u * u * (3 - 2 * u); };
+      const rise = soft((at - 1.2) / 1.7), join = soft((at - 5) / 3), K = CFG.fall, hand = HY + 4, k1 = K.dome / 150, free = at >= 1.2; // rise: from under him to above him. join: they come together
+      if (!sc.puffed && !sc.heard && sc.shapeT >= 0) { sc.heard = true; sc.quiet = !!(G.Sounds && G.Sounds.play('parachute')); } // his recording: spreads out, then pops open
+      if (fr >= 6 && !sc.puffed) { sc.puffed = true; if (!sc.quiet) G.Audio.play('dash'); sc.burst('dust', L + sc.x, HY - 40, 6); }
+      const tilt = sc.tilt = sway * join, done = q >= n, low = 7 * rise * (1 - join); // while they are apart he drops a little lower
+      sc.chute.setFrame(fr).setDepth(8.5).setScale(0.33 + (k1 - 0.33) * soft((at - 3) / 4.5)).setPosition(L + sc.x, HY + 66 + (hand - K.apart - HY - 66) * rise + K.apart * join).setAngle(tilt).setAlpha(a).setVisible(!done);
+      sc.man.setVisible(!free).setPosition(sc.chute.x - (fr ? 16 : 11) * sc.chute.scaleX, sc.chute.y - 94 * sc.chute.scaleY).setAngle(fr ? 0 : -14).setAlpha(a);
+      sc.glide.setVisible(done).setPosition(L + sc.x, hand).setAngle(tilt).setAlpha(a);
+      sc.hang.setVisible(free && !done).setPosition(L + sc.x, hand + low).setAngle(tilt).setAlpha(a); // he turns around his hands, together with the strings
+    },
+    save(sc) { return sc.end ? { step: 'ruins' } : { d: sc.dead ? 0 : Math.round(sc.d), hits: sc.dead ? 0 : sc.hits }; }
+  };
+
+  /* ========== STEP 4: the ruins (part 2 continues from here) ========== */
+  const ruins = {
+    create(sc, st) {
+      sc.flat(); sc.sky = sc.add.image(0, 0, 'pro_mist').setOrigin(0).setDepth(-30);
+      sc.far = sc.add.tileSprite(0, 231, 1000, 180, 'pro_ruin').setOrigin(0, 1).setDepth(-20);
+      sc.ground = sc.add.rectangle(0, 225, 1000, 200, 0x6e695e).setOrigin(0);
+      sc.man = sc.add.sprite(0, 228, 'cymon_idle_r', 0).setOrigin(0.5, 0.9583).setScale(G.idleK(sc)).setDepth(5); sc.dot = sc.img('pro_deer', 0, 212, 6, dotK3()).setFrame(11).setOrigin(DEER_X, 221 / 317).setAngle(16); // tired, eyes shut
+      G.UI.zoneTitle('THE RUINS');
+      Talk.start(sc, STORY.ruins, st.line, () => G.UI.modal('End of part 1<br><small>Next: the Wish Dragon\u2019s dream and the serpent\u2019s return.<br>For now the story jumps ahead to the Wondervault.</small>', [
+        { label: 'Go to the Wondervault', fn: () => G.Pro.toVault() }, { label: 'Quit to title', fn: () => G.quitToTitle() }]));
+    },
+    update(sc) { const W = sc.flat(); sc.sky.setDisplaySize(W, 360); sc.man.x = W / 2; sc.dot.x = W / 2 + 9; sc.dot.y = 212 + Math.sin(sc.t * 2) * 0.6; },
+    save() { return { line: Talk.on ? Talk.i : STORY.ruins.length - 1 }; }
+  };
+  const MODES = { waking, chase, fall, ruins };
+
+  /* ---------- saving: works in the prologue and in every Wondervault stage ---------- */
+  const store = (extra) => G.Save.write(JSON.parse(JSON.stringify(Object.assign({}, G.state, extra || {}))), G.session.admin);
+  G.Pro = { test: { nextObstacle, nextLedge, chaseSpeed, fallSpeed, KINDS }, Talk };
+  G.Pro.write = function () { const s = scene(); if (!s) return false; return store({ pro: Object.assign({ step: s.step, done: false }, s.mode.save(s)) }); };
+  /** The Save button. Returns true if the game was saved. */
+  G.saveNow = function () {
+    if (!G.session.playing) return false;
+    let ok, msg = 'Game saved. Load Game brings you back here.';
+    if (scene()) ok = G.Pro.write();
+    else {
+      const play = G.game.scene.getScene('Play'), p = play && play.player;
+      if (!p || p.state === 'dead' || play.transitioning) { G.UI.toast('Try again in a moment', 1200); return false; }
+      const boss = play.rd.room.boss && !G.state.gorlingFreed, at = p.lastSafe || { x: p.body.center.x, y: p.body.bottom };
+      if (boss) msg = 'Game saved. Load Game starts this boss room again.';
+      ok = store({ room: play.rd.key, resume: { room: play.rd.key, x: boss ? null : at.x, y: boss ? null : at.y } });
+    }
+    G.Audio.play('save'); G.UI.toast(ok ? msg : 'This browser is blocking saves', 2200);
+    return ok;
+  };
+  saveBtn.onclick = () => { G.Audio.unlock(); saveBtn.blur(); G.saveNow(); };
+
+  /* ---------- game flow: New Game starts here, Load Game returns to the exact spot ---------- */
+  function leave() { Talk.close(); G.hudHealth = null; setHint(''); teach(''); cap.classList.remove('on'); document.body.classList.remove('pro', 'pro-run', 'pro-fall', 'pro-chase'); const sm = G.game.scene; if (scene()) sm.stop('Prologue'); }
+  function openPrologue(step, resume) {
+    const sm = G.game.scene, play = sm.getScene('Play'); sm.stop('Play'); if (play) play.player = null;   // so nothing pokes the resting stage
+    document.body.classList.add('pro'); if (scene()) sm.stop('Prologue'); const go = () => sm.start('Prologue', { step, resume });
+    if (artOK) go(); else artReady.then(() => { if (G.session.playing) go(); });
+  }
+  G.startGame = function (opts) {
+    G.session.admin = !!opts.admin;
+    const st = (opts.load ? G.Save.load(G.session.admin) : null) || Object.assign(G.Save.fresh(), { pro: { step: 'waking', done: false } }), at = st.resume;
+    delete st.resume; G.state = st; if (G.World) G.World.ensureState(st);
+    st.hp = at ? Math.max(4, st.hp) : G.CONFIG.hearts.max;
+    G.UI.hideTitle(); G.UI.showHUD(); if (G.session.admin) G.UI.enterAdmin();
+    G.session.playing = true; G.session.paused = false; G.Input.clear();
+    const sm = G.game.scene; sm.stop('Title');
+    if (st.pro && !st.pro.done) { openPrologue(st.pro.step, !!opts.load); return; }
+    leave(); sm.stop('Play');
+    // door 'resume' matches no door: it tells the stage to keep this exact spot instead of the last checkpoint
+    sm.start('Play', at ? { room: at.room, x: at.x, y: at.y, door: at.x === null ? undefined : 'resume' } : st.spawn ? { room: st.spawnRoom, x: st.spawn.x, y: st.spawn.y } : { room: 'stair' });
+  };
+  G.Pro.toVault = function (data) { G.state.pro = { step: 'ruins', done: true }; leave(); store({ room: 'stair' }); G.UI.updateHUD(); G.game.scene.start('Play', data || { room: 'stair' }); };
+  const quit0 = G.quitToTitle; G.quitToTitle = function () { leave(); quit0(); };
+
+  /* ---------- menus ---------- */
+  const UI = G.UI, title0 = UI.showTitle, hud0 = UI.showHUD, pause0 = UI.pause, resume0 = UI.resume, admin0 = UI.buildAdminPanel;
+  const STEP_NAMES = { waking: 'The Waking', chase: 'Dust and Thorns', fall: 'The Cliff', ruins: 'The Ruins' };
+  UI.showTitle = function () {
+    leave(); show(saveBtn, false); title0.apply(UI, arguments); $('versionText').textContent = 'v' + G.VERSION;
+    const sv = G.Save.load(false); if (!sv) return;
+    if (sv.pro && !sv.pro.done) $('saveInfo').textContent = 'Saved in: ' + (STEP_NAMES[sv.pro.step] || 'Prologue');
+    else if (sv.resume) $('saveInfo').textContent = 'Saved in: ' + ((G.ROOMS[sv.resume.room] || {}).short || sv.resume.room);
+  };
+  UI.showHUD = function () { hud0.apply(UI, arguments); show(saveBtn, true); };
+  UI.pause = function () {
+    if (!scene()) return pause0.apply(UI, arguments);
+    if (!G.session.playing || G.session.paused || !$('modal').classList.contains('hidden')) return;
+    G.session.paused = true; G.game.scene.pause('Prologue'); $('btnMute').textContent = 'Sound: ' + (G.Audio.muted ? 'Off' : 'On');
+    UI.updateControlsHelp(); $('pause').classList.remove('hidden'); $('btnResume').focus();
+  };
+  UI.resume = function () {
+    if (!scene()) return resume0.apply(UI, arguments);
+    if (!G.session.paused) return;
+    if (!$('options').classList.contains('hidden')) UI.closeOptions();
+    G.session.paused = false; $('pause').classList.add('hidden'); G.Input.clear(); G.game.scene.resume('Prologue');
+  };
+  $('btnResume').onclick = () => UI.resume();
+  const ps = document.createElement('button'); ps.className = 'menu-btn'; ps.id = 'btnSave'; ps.textContent = 'Save Game'; ps.onclick = () => G.saveNow();
+  $('btnResume').insertAdjacentElement('afterend', ps);
+  $('btnQuit').onclick = () => UI.modal('Quit to the title screen?', [
+    { label: 'Save and quit', fn: () => { if (G.saveNow()) G.quitToTitle(); } }, { label: 'Quit without saving', fn: () => G.quitToTitle() }, { label: 'Keep playing' }]);
+  UI.buildAdminPanel = function () {
+    admin0.apply(UI, arguments);
+    $('adminPanel').insertAdjacentHTML('beforeend', '<h4>PROLOGUE</h4>' + Object.keys(STEP_NAMES).map((k) => '<button data-pro="' + k + '">' + STEP_NAMES[k] + '</button>').join('') + '<button data-pro="vault">Wondervault</button>');
+    $('adminPanel').querySelectorAll('[data-pro]').forEach((b) => { b.onclick = () => { b.blur(); if (G.session.paused) UI.resume(); if (b.dataset.pro === 'vault') { if (scene()) G.Pro.toVault(); return; } G.state.pro = { step: b.dataset.pro, done: false }; Talk.close(); openPrologue(b.dataset.pro, false); }; });
+    const go = $('admGo'), go0 = go && go.onclick;
+    if (go) go.onclick = () => { if (!scene()) return go0(); const t = G.listTeleports()[Number($('admTp').value)]; if (t) { if (G.session.paused) UI.resume(); G.Pro.toVault({ room: t.room, x: t.x, y: t.y }); } };
+  };
+  window.addEventListener('load', () => { if (G.game) G.game.scene.add('Prologue', Prologue, false); });
+})();
+</script>

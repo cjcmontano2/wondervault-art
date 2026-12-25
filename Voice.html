@@ -1,0 +1,142 @@
+<script>
+/* =====================================================================
+   Voice.html — Cymon's voice (v0.2.12).
+   Your ElevenLabs take, cut into 25 numbered clips and packed into one small
+   MP3 "sprite" (so the game stays a single file). CONFIG.voice.map picks which
+   clip numbers play for each action — open the admin panel → VOICE to hear them.
+   Loaded after World.html and before Game.html.
+   ===================================================================== */
+(function () {
+  const G = window.GAME;
+  const C = () => G.CONFIG;
+  // where each clip sits inside the sprite: [start seconds, length seconds], numbered 0-24
+  const CLIPS = [[0.08, 0.27], [0.43, 0.35], [0.86, 0.32], [1.26, 0.32], [1.66, 0.68], [2.42, 0.61], [3.11, 0.63], [3.82, 1.06], [4.96, 0.38], [5.42, 0.3], [5.8, 1.09], [6.97, 0.27], [7.32, 0.17], [7.57, 0.35], [8.0, 0.32], [8.4, 0.36], [8.84, 0.29], [9.21, 0.42], [9.71, 0.59], [10.38, 0.72], [11.18, 0.69], [11.95, 0.45], [12.48, 0.26], [12.82, 0.58], [13.48, 0.6]];
+  const DATA = 'sounds/voice1.mp3';
+  // extra takes (v0.2.13): 25 = "H-hup" jump, 26 = "Huh" attack 1, 27 = "Hah" attack 2, 28 = "Hyah!" throw — numbered after the first 25
+  const CLIPS2 = [[0.08, 0.67], [0.83, 0.285], [1.195, 0.355], [1.63, 0.555]];
+  const CLIP3 = [0.08, 0.535];   // 29 = enemy-kill shout (its own little sprite)
+  const CLIPS4 = [[0.08, 0.78], [0.94, 0.775]];   // 30-31 = Gauntlet Slam shouts (they take turns)
+  const DATA4 = 'sounds/voice4.mp3';
+  const DATA3 = 'sounds/voice3.mp3';
+  const DATA2 = 'sounds/voice2.mp3';
+
+  const V = G.Voice = { buf: null, buf2: null, loading: false, src: null, lastAt: 0 };
+
+  /** Decode the sprite once the game's audio has been unlocked by the first click / key. */
+  V.load = function () {
+    const ctx = G.Audio.ctx;
+    if (V.buf || V.loading || !ctx) return;
+    V.loading = true;
+    try {
+      const get = (file, key) => WV.bytes(file).then((d) => { const p = ctx.decodeAudioData(d, (b) => { V[key] = b; }, () => { if (key === 'buf') V.loading = false; }); if (p && p.catch) p.catch(() => {}); }).catch(() => { if (key === 'buf') V.loading = false; });
+      get(DATA, 'buf'); get(DATA2, 'buf2'); get(DATA3, 'buf3'); get(DATA4, 'buf4');
+    } catch (e) { V.loading = false; }
+  };
+
+  /** Play one clip by number (used by the admin tester too). */
+  V.playClip = function (n) {
+    const A = G.Audio, ctx = A.ctx, cfg = C().voice;
+    if (!V.buf) { V.load(); return; }
+    const x = n - CLIPS.length, third = x === CLIPS2.length, y = x - CLIPS2.length - 1;
+    const clip = x < 0 ? CLIPS[n] : x < CLIPS2.length ? CLIPS2[x] : third ? CLIP3 : CLIPS4[y];
+    const buf = x < 0 ? V.buf : x < CLIPS2.length ? V.buf2 : third ? V.buf3 : V.buf4;
+    if (!ctx || A.muted || !clip || !buf) return;
+    try { if (V.src) V.src.stop(); } catch (e) { /* already ended */ }
+    const src = ctx.createBufferSource(), g = ctx.createGain();
+    src.buffer = buf; g.gain.value = cfg.volume;
+    src.connect(g); g.connect(A.master);
+    src.start(0, clip[0], clip[1]);
+    V.src = src; V.lastAt = ctx.currentTime;
+  };
+
+  /** Play a random clip for an action, e.g. V.say('throw'). */
+  V.say = function (action) {
+    const cfg = C().voice;
+    if (!cfg || !cfg.enabled) return;
+    const list = cfg.map[action];
+    if (!list || !list.length) return;
+    const chance = cfg.chance[action];
+    if (chance !== undefined && Math.random() > chance) return;
+    const alt = cfg.alternate && cfg.alternate[action];
+    V.turn = V.turn || {};
+    const i = alt ? (V.turn[action] = ((V.turn[action] === undefined ? -1 : V.turn[action]) + 1) % list.length) : Math.floor(Math.random() * list.length);
+    V.playClip(list[i]);
+  };
+
+  /* ---- hook Cymon's actions (wraps the Player methods from Entities.html / World.html) ---- */
+  const P = G.Player.prototype;
+  const wrap = (name, fn) => { const orig = P[name]; P[name] = function () { return fn.call(this, orig, arguments); }; };
+
+  // attack voice plays the moment Attack is pressed: 1st press "Huh", next press (combo) "Hah"
+  const attackLine = (step) => (step % 2 === 1 ? 'attack1' : 'attack2');
+  wrap('startAttack', function (orig, args) {
+    if (!this.voicedQueue) V.say(attackLine(args[0]));   // a queued combo press already spoke when it was pressed
+    this.voicedQueue = false;
+    return orig.apply(this, args);
+  });
+  wrap('updateAttack', function (orig, args) {
+    const wasQueued = this.comboQueued;
+    const r = orig.apply(this, args);
+    if (!wasQueued && this.comboQueued && this.state === 'attack') {
+      const max = G.CONFIG.combat.combo.length;
+      V.say(attackLine(this.comboStep < max ? this.comboStep + 1 : 1));
+      this.voicedQueue = true;
+    }
+    if (this.state !== 'attack') this.voicedQueue = false;
+    return r;
+  });
+  wrap('startThrow', function (orig, args) { const r = orig.apply(this, args); if (this.state === 'throw') V.say('throw'); return r; });
+  wrap('startAirStab', function (orig, args) { const r = orig.apply(this, args); V.say('airStab'); return r; });
+  wrap('startSlam', function (orig, args) { const r = orig.apply(this, args); V.say('slam'); return r; });
+  wrap('tryJump', function (orig, args) {
+    const vy = this.body.velocity.y, air = this.airJumps;
+    const r = orig.apply(this, args);
+    if (this.body.velocity.y < vy - 50) V.say(this.airJumps < air ? 'doubleJump' : 'jump');
+    return r;
+  });
+  wrap('onLand', function (orig, args) { const r = orig.apply(this, args); if (args[0] > C().voice.hardLanding) V.say('land'); return r; });
+  wrap('hurt', function (orig, args) {
+    const before = this.iframe;
+    const r = orig.apply(this, args);
+    if (this.iframe > before && !this.mounted && this.state !== 'dead') V.say('hurt');
+    return r;
+  });
+  wrap('die', function (orig, args) { V.say('death'); return orig.apply(this, args); });
+
+  // Gorling is beaten: the slaying shout (ordinary monsters stay quiet)
+  const origBeat = G.World.onBossDefeated;
+  G.World.onBossDefeated = function () { V.say('kill'); return origBeat.apply(this, arguments); };
+
+  // falling into water / thorns ("hazard respawn") also hurts
+  const origCreate = G.World.onCreate;
+  G.World.onCreate = function (scene) {
+    origCreate.apply(this, arguments);
+    const proto = Object.getPrototypeOf(scene);
+    if (proto.hazardRespawn && !proto.hazardRespawn.voiced) {
+      const orig = proto.hazardRespawn;
+      proto.hazardRespawn = function () {
+        const hp = G.state.hp;
+        const r = orig.apply(this, arguments);
+        if (G.state.hp < hp && this.player.state !== 'dead') V.say('hurt');
+        return r;
+      };
+      proto.hazardRespawn.voiced = true;
+    }
+    V.load();
+  };
+
+  /* ---- admin panel: hear every clip by number ---- */
+  const origAdmin = G.UI.buildAdminPanel;
+  G.UI.buildAdminPanel = function () {
+    origAdmin.apply(G.UI, arguments);
+    const p = document.getElementById('adminPanel');
+    const m = C().voice.map;
+    const used = {};
+    Object.keys(m).forEach((k) => m[k].forEach((n) => { used[n] = (used[n] ? used[n] + ', ' : '') + k; }));
+    let html = '<h4>VOICE (click to hear)</h4><div style="display:flex;flex-wrap:wrap;gap:3px">';
+    CLIPS.concat(CLIPS2, [CLIP3], CLIPS4).forEach((c, n) => { html += '<button data-clip="' + n + '" title="' + (used[n] || 'not used') + '" style="min-width:30px;' + (used[n] ? '' : 'opacity:.5') + '">' + n + '</button>'; });
+    p.insertAdjacentHTML('beforeend', html + '</div>');
+    p.querySelectorAll('[data-clip]').forEach((b) => { b.onclick = () => { V.load(); V.playClip(+b.dataset.clip); }; });
+  };
+})();
+</script>

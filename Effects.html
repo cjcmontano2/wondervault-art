@@ -1,0 +1,119 @@
+<script>
+/* Effects.html: Cymon's sprint and double jump effects, for the prologue and every Wondervault stage.
+   v0.5.2  Double jump and mid-air sprint: one burst of white air, drawn in code (mist ring and curling wisps), no dust picture.
+   v0.5.0  First version. Uses his dust picture (PrologueArt.html).
+   Load it after World.html and PrologueArt.html. Without the picture the wind parts still work. */
+(function () {
+  const G = window.GAME, R = Math.random, TAU = Math.PI * 2;
+  const K = G.CONFIG.effects = {
+    dust: 1,      // SAFE: how thick the dust is (0 to 1.5)
+    wind: 1,      // SAFE: how bright the air ribbons and rings are (0 to 1.5)
+    ghosts: 0.34, // SAFE: golden after-images during a sprint (0 = none)
+    caveTint: 0xc9c0ae   // SAFE: dust colour inside the Wondervault (the prologue uses the picture's own colour)
+  };
+  const pic = WV.image(); let ok = false; pic.onload = () => { ok = true; }; if ((G.PRO_ART || {}).dust) pic.src = G.PRO_ART.dust;
+  const ready = (sc) => { if (!sc.textures.exists('pro_dust') && ok) sc.textures.addSpriteSheet('pro_dust', pic, { frameWidth: 322, frameHeight: 360 }); return sc.textures.exists('pro_dust'); };
+  const day = (sc) => sc.sys.settings.key === 'Prologue';
+  const over = (sc, ms, step, end) => sc.tweens.addCounter({ from: 0, to: 1, duration: ms, onUpdate: (t) => step(t.getValue()), onComplete: end });
+  const out = (p) => 1 - Math.pow(1 - p, 3);
+
+  /** One cloud of his dust: runs through the 8 drawings, each melting into the next, while it swells, drifts and thins out. */
+  function puff(sc, x, y, o) {
+    if (!ready(sc) || K.dust <= 0) return;
+    const f0 = Math.floor(R() * 3), im = [0, 1].map((i) => sc.add.image(x, y, 'pro_dust', f0 + i).setOrigin(0.5, 0.6).setDepth(o.depth || 19).setFlipX(!!o.flip).setTint(day(sc) ? 0xffffff : K.caveTint).setAlpha(0)), a0 = (R() - 0.5) * 24;
+    over(sc, o.ms, (p) => {
+      const e = out(p), f = p * 4.99, n = Math.floor(f), w = f - n, s = o.from + (o.to - o.from) * e, al = Math.min(1, p * 9) * Math.pow(1 - p, 0.85) * o.a * 1.15 * Math.min(1.2, K.dust);
+      im.forEach((m, i) => m.setFrame((f0 + n + i) % 8).setPosition(x + o.dx * e, y + o.dy * e).setScale(s, s * (o.flat || 1)).setAngle(a0 + p * (o.spin || 0)).setAlpha(Math.min(1, al * Math.sqrt(i ? w : 1 - w))));
+    }, () => im.forEach((m) => m.destroy()));
+  }
+  /** Draws a tapered ribbon through pts [x, y]; from / to (0..1) = the part that is visible now. */
+  function ribbon(g, pts, from, to, width, alpha, halo) {
+    const n = pts.length - 1, sh = (i) => { const u = (i / n - from) / Math.max(0.001, to - from); return u <= 0 || u >= 1 ? 0 : Math.pow(Math.sin(Math.PI * u), 0.8); };
+    const nrm = pts.map((_, i) => { const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n, i + 1)], d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [-(b[1] - a[1]) / d, (b[0] - a[0]) / d]; });   // shared by neighbours, so the edges stay smooth
+    [[3.2, 0.2, halo || 0xffe2a8], [1, 1, 0xfffdf4]].forEach(([m, al, col]) => {
+      g.fillStyle(col, Math.min(1, alpha * al * K.wind));
+      for (let i = 1; i <= n; i++) {
+        const a = width * m * sh(i - 1), b = width * m * sh(i); if (!a && !b) continue; const A = pts[i - 1], B = pts[i], P = nrm[i - 1], Q = nrm[i];
+        g.fillTriangle(A[0] - P[0] * a, A[1] - P[1] * a, A[0] + P[0] * a, A[1] + P[1] * a, B[0] + Q[0] * b, B[1] + Q[1] * b); g.fillTriangle(A[0] - P[0] * a, A[1] - P[1] * a, B[0] + Q[0] * b, B[1] + Q[1] * b, B[0] - Q[0] * b, B[1] - Q[1] * b);
+      }
+    });
+  }
+  /** A ring of pushed air: thick on the near side, thin on the far side. */
+  function ring(sc, x, y, rx, ry, ms, w, depth) {
+    const g = sc.add.graphics().setDepth(depth);
+    over(sc, ms, (p) => { const e = out(p), n = 40; g.clear(); for (let i = 0; i < n; i++) { const a = i / n * TAU, b = (i + 1) / n * TAU, th = w * (1 - p) * (0.45 + 0.55 * (ry < rx ? Math.max(0, Math.sin(a)) : Math.abs(Math.sin(a)))) + 0.2; g.fillStyle(i % 2 ? 0xe6f2ff : 0xffffff, 0.75 * Math.pow(1 - p, 1.4) * K.wind); const q = (t, k) => [x + Math.cos(t) * (rx * e + k), y + Math.sin(t) * (ry * e + k * Math.min(1, ry / rx + 0.35))], A = q(a, 0), B = q(b, 0), C = q(b, th), D = q(a, th); g.fillTriangle(A[0], A[1], B[0], B[1], C[0], C[1]); g.fillTriangle(A[0], A[1], C[0], C[1], D[0], D[1]); } }, () => g.destroy());
+  }
+  /** Golden grains (or white specks of air) thrown out, falling and fading. */
+  function grains(sc, x, y, n, ang, spread, v, depth, air) {
+    const g = sc.add.graphics().setDepth(depth), s = []; for (let i = 0; i < n; i++) { const a = ang + (R() - 0.5) * spread, q = v * (0.35 + R() * 0.75); s.push([Math.cos(a) * q, Math.sin(a) * q, 0.4 + R() * 0.8, R()]); }
+    over(sc, 620, (p) => { g.clear(); const t = p * 0.62; s.forEach((q) => { g.fillStyle(air ? 0xffffff : q[3] < 0.5 ? 0xffd88a : 0xfff1cc, Math.pow(1 - p, 0.8) * 0.95); g.fillCircle(x + q[0] * t * (1 - p * 0.35), y + q[1] * t + 130 * t * t, q[2] * (1 - p * 0.5)); }); }, () => g.destroy());
+  }
+
+  /** Soft mist: many small faint blobs that overlap into one shape. They sit on a flat ring that spreads out, each with its own size, speed and lift. */
+  function mist(sc, x, y, o) {
+    if (!sc.textures.exists('fx_mist')) { const t = sc.textures.createCanvas('fx_mist', 62, 62), c = t.getContext(), g = c.createRadialGradient(31, 31, 0, 31, 31, 31); g.addColorStop(0, 'rgba(255,255,255,.85)'); g.addColorStop(0.45, 'rgba(236,246,255,.42)'); g.addColorStop(1, 'rgba(214,234,255,0)'); c.fillStyle = g; c.fillRect(0, 0, 62, 62); t.refresh(); }
+    const s = []; for (let i = 0; i < o.n; i++) { const a = (i + R() * 0.9) / o.n * TAU, near = Math.sin(a) > 0; s.push({ im: sc.add.image(x, y, 'fx_mist').setDepth(near ? 21 : 19).setAlpha(0), a, q: 0.65 + R() * 0.5, z: 0.55 + R() * 0.7, up: R() * 7, w: 0.75 + R() * 0.5, tw: (R() - 0.5) * 0.7 }); }
+    over(sc, o.ms, (p) => { const e = out(p); s.forEach((b) => { const a = b.a + b.tw * p, f = Math.max(0, 1 - p / b.w); b.im.setPosition(x + (o.dx || 0) * e + Math.cos(a) * o.rx * e * b.q, y + Math.sin(a) * o.ry * e * b.q - b.up * p).setScale((0.1 + o.size * b.z * e) * 1.25, 0.1 + o.size * b.z * e * 0.8).setAlpha(Math.min(1, p * 12) * Math.pow(f, 1.1) * o.a * K.wind); }); }, () => s.forEach((b) => b.im.destroy()));
+  }
+  /** Wisps of air that shoot out sideways and curl round at the tip. */
+  function wisps(sc, x, y, n, ms) {
+    const g = sc.add.graphics().setDepth(21), rows = [];
+    for (let i = 0; i < n; i++) {
+      const d = i % 2 ? 1 : -1, len = 20 + R() * 20, curl = 4.4 + R() * 2.6, pts = []; let a = d > 0 ? -0.25 + R() * 0.6 : Math.PI + 0.25 - R() * 0.6, px = x + d * (3 + R() * 7), py = y - 2 + R() * 6;
+      for (let k = 0; k <= 26; k++) { const u = k / 26; pts.push([px, py]); a -= d * curl * u * u * 3 / 26; const st = len / 26 * (1.55 - 1.1 * u); px += Math.cos(a) * st; py += Math.sin(a) * st; }
+      rows.push({ pts, d, w: 0.3 + R() * 0.42, lag: R() * 0.16, out: 5 + R() * 9 });
+    }
+    over(sc, ms, (p) => { g.clear(); rows.forEach((r) => { const v = Math.max(0, p - r.lag) / (1 - r.lag); if (!v) return; const e = out(v), pts = r.pts.map(([a, b]) => [a + r.d * r.out * e, b - 3 * v]); ribbon(g, pts, Math.max(0, v * 1.5 - 0.55), Math.min(1, 0.15 + v * 1.8), r.w, 0.62 * (1 - v * v), 0xdcecff); }); }, () => g.destroy());
+  }
+
+  const FX = G.FX = { puff, ring, grains };
+  /** Sprint starts: a kick of dust, a wall of air, ribbons streaming off him. */
+  FX.dash = function (p, dir) {
+    const sc = p.scene, b = p.body, x = b.center.x, y = b.bottom, ground = p.grounded !== false; p.fxT = 0; p.fxG = 0;
+    if (ground) {
+      puff(sc, x - dir * 12, y - 5, { dx: -dir * 26, dy: -9, from: 0.07, to: 0.24, ms: 620, a: 0.95, flip: dir < 0, spin: -dir * 12 });
+      puff(sc, x - dir * 4, y - 2, { dx: -dir * 40, dy: -3, from: 0.05, to: 0.17, ms: 520, a: 0.9, flip: dir < 0, flat: 0.62 });
+      puff(sc, x + dir * 2, y - 1, { dx: -dir * 14, dy: -2, from: 0.04, to: 0.12, ms: 420, a: 0.7, flip: dir > 0, flat: 0.7, depth: 21 });
+      grains(sc, x - dir * 6, y - 2, 16, dir > 0 ? Math.PI + 0.5 : -0.5, 1.1, 150, 21);
+    } else mist(sc, x - dir * 8, b.center.y, { n: 11, rx: 13, ry: 11, size: 0.2, dx: -dir * 16, ms: 420, a: 0.5 });
+    ring(sc, x - dir * 5, b.center.y, 7, 24, 340, 2.6, 19);
+    const g = sc.add.graphics().setDepth(21), rows = [0, 1, 2, 3].map((i) => ({ y: -11 + i * 8 + (R() - 0.5) * 4, a: 2 + R() * 4, ph: R() * 6, w: 0.7 + R() * 0.8, lag: i * 0.05 + R() * 0.08 }));
+    over(sc, 460, (q) => {   // the ribbons start at his back and stay joined to him while he moves
+      g.clear(); if (!p.body) return; const hx = p.body.center.x - dir * 2, hy = p.body.center.y;
+      rows.forEach((r) => { const pts = []; for (let i = 0; i <= 18; i++) { const u = i / 18, px = x - dir * 20 + (hx - x + dir * 20) * u; pts.push([px, hy + r.y * (1.35 - 0.35 * u) + Math.sin(u * 5 + r.ph) * r.a * (1 - u)]); } const v = Math.max(0, q - r.lag); ribbon(g, pts, Math.max(0, v * 1.5 - 0.5), Math.min(1, 0.35 + v * 2), r.w, 0.8 * (1 - q)); });
+    }, () => g.destroy());
+  };
+  /** Every moment of the sprint: after-images, and small puffs where his feet touch. */
+  FX.dashing = function (p, dt) {
+    const sc = p.scene, b = p.body, dir = p.facing; p.fxT = (p.fxT || 0) - dt; p.fxG = (p.fxG || 0) - dt;
+    if (p.fxG <= 0 && K.ghosts > 0 && p.spr.visible) {
+      p.fxG = 0.036; const s = p.spr, m = sc.add.image(s.x, s.y, s.texture.key, s.frame.name).setOrigin(s.originX, s.originY).setScale(s.scaleX, s.scaleY).setFlipX(s.flipX).setDepth(18.5).setTintFill(day(sc) ? 0xffe3a6 : 0xffd38a).setAlpha(K.ghosts);
+      sc.tweens.add({ targets: m, alpha: 0, x: m.x - dir * 5, duration: 260, ease: 'Quad.easeOut', onComplete: () => m.destroy() });
+    }
+    if (p.fxT <= 0 && p.grounded !== false) { p.fxT = 0.05; puff(sc, b.center.x - dir * 7, b.bottom - 2, { dx: -dir * (12 + R() * 12), dy: -4 - R() * 6, from: 0.035, to: 0.09 + R() * 0.05, ms: 380 + R() * 160, a: 0.75, flip: dir < 0, flat: 0.8 }); }
+  };
+  FX.dashEnd = function (p) { if (p.grounded === false) return; const d = p.facing, b = p.body; puff(p.scene, b.center.x + d * 5, b.bottom - 1, { dx: d * 16, dy: -5, from: 0.04, to: 0.12, ms: 420, a: 0.7, flip: d > 0, flat: 0.75, depth: 21 }); };
+
+  /** Double jump: he pushes off the air itself. */
+  FX.airJump = function (p) {
+    const sc = p.scene, b = p.body, x = b.center.x, y = b.bottom;
+    ring(sc, x, y + 1, 30, 8, 430, 3.4, 21); sc.time.delayedCall(70, () => ring(sc, x, y + 4, 19, 5, 380, 2.2, 19));
+    mist(sc, x, y + 2, { n: 20, rx: 30, ry: 7, size: 0.27, ms: 560, a: 0.62 });   // the ring of mist
+    mist(sc, x, y + 5, { n: 7, rx: 9, ry: 9, size: 0.2, ms: 380, a: 0.55 });      // the push straight down
+    wisps(sc, x, y + 2, 8, 520); grains(sc, x, y + 1, 7, Math.PI / 2, 3.4, 105, 21, true);
+    const back = sc.add.graphics().setDepth(19), front = sc.add.graphics().setDepth(21), ph = R() * TAU;
+    over(sc, 560, (q) => {   // two ribbons wind up round his body; the far half of each turn goes behind him
+      back.clear(); front.clear(); if (!p.body) return; const cx = p.body.center.x, top = p.body.top - 5, low = Math.min(y + 5, p.body.bottom + 16);
+      [0, Math.PI].forEach((o) => { const n = 30, pts = []; for (let i = 0; i <= n; i++) { const u = i / n, a = ph + o + u * TAU * 1.35 + q * 2.4, r = 17 - 7 * u + 7 * q; pts.push([cx + (x - cx) * (1 - u) * 0.7 + Math.cos(a) * r, low + (top - low) * u + Math.sin(a) * 3.4, Math.sin(a)]); }
+        const from = Math.max(0, q * 1.7 - 0.65), to = Math.min(1, 0.12 + q * 1.9);
+        for (let i = 1; i <= n; i++) { const u = (i / n - from) / Math.max(0.01, to - from); if (u <= 0 || u >= 1) continue; const near = pts[i][2] > 0, w = (near ? 1.7 : 0.9) * Math.pow(Math.sin(Math.PI * u), 0.8), g = near ? front : back, A = pts[i - 1], B = pts[i];
+          g.lineStyle(w * 3, 0xcfe4ff, 0.2 * (1 - q) * K.wind).lineBetween(A[0], A[1], B[0], B[1]); g.lineStyle(w, 0xfffdf4, (near ? 0.95 : 0.55) * (1 - q * q) * K.wind).lineBetween(A[0], A[1], B[0], B[1]); } });
+    }, () => { back.destroy(); front.destroy(); });
+  };
+
+  /* ---------- plug into Cymon ---------- */
+  const P = G.Player.prototype, upd = P.updateDash;
+  P.kickDust = function (dir) { FX.dash(this, dir); };
+  if (upd) P.updateDash = function (dt) { const r = upd.apply(this, arguments); if (this.state === 'dash') FX.dashing(this, dt); else FX.dashEnd(this); return r; };
+})();
+</script>
